@@ -1,91 +1,47 @@
 <?php
+if (session_status() === PHP_SESSION_NONE) {
+    session_start();
+}
+
 require_once "includes/dbh.inc.php";
 if (file_exists('includes/bookworm.inc.php')) {
-  require 'includes/bookworm.inc.php';
+    require 'includes/bookworm.inc.php';
 }
 
 if (isset($_GET['email']) && !empty($_GET['email']) && isset($_GET['hash']) && !empty($_GET['hash'])) {
-  $email = $_GET['email'];
-  $hash = $_GET['hash'];
-  $unactivev = 0;
+    $email = $_GET['email'];
+    $hash = $_GET['hash'];
 
-  $sql = "SELECT emailUsers, hash, active, uidUsers
-          FROM users
-          WHERE emailUsers=? AND hash=? AND active=?;";
-  try {
-    $stmt = $conn->prepare($sql);
-    $stmt->execute([$email, $hash, $unactivev]);
-    if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
-      $username = $row['uidUsers'];
+    try {
+        $stmt = $conn->prepare("
+            SELECT idUsers, uidUsers, firstName, lastName, profilepic, admin, emailUsers, hash, active
+            FROM users
+            WHERE emailUsers = ? AND hash = ? AND active = 0
+        ");
+        $stmt->execute([$email, $hash]);
+        if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+            $upd = $conn->prepare("UPDATE users SET active = 1, hash = '', lastLogin = NOW() WHERE idUsers = ?");
+            $upd->execute([(int) $row['idUsers']]);
 
-      // Verify User
-      $sqlupdate = "UPDATE users
-                    SET active=1, hash=''
-                    WHERE emailUsers=? AND hash=? AND active=?;";
-      try {
-        $stmtupdate = $conn->prepare($sqlupdate);
-        $stmtupdate->execute([$email, $hash, $unactivev]);
+            // Auto-login verified user so they immediately land on the profile onboarding step
+            $_SESSION['userId'] = (int) $row['idUsers'];
+            $_SESSION['userUid'] = $row['uidUsers'];
+            $_SESSION['firstName'] = $row['firstName'];
+            $_SESSION['lastName'] = $row['lastName'];
+            $_SESSION['profilepic'] = !empty($row['profilepic']) ? $row['profilepic'] : 'img/pic.png';
+            $_SESSION['admin'] = (int) $row['admin'];
 
-        // Notify Discord via Bookworm webhook if configured
-        if (!empty($bookworm_webhook)) {
-          $rand = rand(1, 5);
-          if ($rand == 1) {
-            $msg = "Guys look! A new member, **$username** has signed up with SpinelessBound.com! Their email is: *$email*";
-          } else if ($rand == 2) {
-            $msg = "Just letting you all know that a new person just joined us on Spinelessbound.com, lets make **$username** feel welcome! Oh by the way, their email is: *$email*";
-          } else if ($rand == 3) {
-            $msg = "Join me in welcoming our new member, **$username** (*$email*) on Spinelessbound.com!";
-          } else if ($rand == 4) {
-            $msg = "Howdy partners! **$username** (*$email*) just joined as a new member on Spinelessbound.com!";
-          } else if ($rand == 5) {
-            $msg = "AHOY! **$username** (*$email*) just joined as a new member on Spinelessbound.com!";
-          } else {
-            $msg = "A new member, **$username** (*$email*) has signed up with SpinelessBound.com!";
-          }
-
-          $json_data = array('content' => "$msg", "username" => "Bookworm");
-          $make_json = json_encode($json_data);
-          $ch = curl_init($bookworm_webhook);
-          curl_setopt($ch, CURLOPT_HTTPHEADER, array('Content-type: application/json'));
-          curl_setopt($ch, CURLOPT_POST, 1);
-          curl_setopt($ch, CURLOPT_POSTFIELDS, $make_json);
-          curl_setopt($ch, CURLOPT_FOLLOWLOCATION, 1);
-          curl_setopt($ch, CURLOPT_HEADER, 0);
-          curl_setopt($ch, CURLOPT_RETURNTRANSFER, 1);
-          curl_exec($ch);
+            header("Location: index.php#/onboarding");
+            exit();
+        } else {
+            header("Location: index.php?verified=invalid#/auth");
+            exit();
         }
-
-        header("Location: verify.php?success");
+    } catch (PDOException $e) {
+        header("Location: index.php?verified=error#/auth");
         exit();
-      } catch (PDOException $e) {
-        header("Location: verify.php?error=sqlerror");
-        exit();
-      }
-    } else {
-      header("Location: verify.php?error=invalidlink");
-      exit();
     }
-  } catch (PDOException $e) {
-    header("Location: index.php?error=sqlerror");
-    exit();
-  }
 }
 
-require "header.php";
-?>
-<main class="sb-container">
-<?php
-if (isset($_GET['success'])) {
-  echo "<h1>User Verified! You can now log in.</h1>";
-} elseif (isset($_GET['error'])) {
-  if ($_GET['error'] === 'invalidlink') {
-    echo "<h1>This verification link is invalid or has already been used.</h1>";
-  } else {
-    echo "<h1>An error has occurred.</h1>";
-  }
-} else {
-  echo "<h1>Missing verification details.</h1>";
-}
-?>
-</main>
-<?php require "footer.php"; ?>
+header("Location: index.php#/auth");
+exit();

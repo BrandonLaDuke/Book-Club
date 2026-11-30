@@ -27,10 +27,12 @@ try {
             `uidUsers` VARCHAR(255) NOT NULL,
             `firstName` VARCHAR(255) NOT NULL DEFAULT '',
             `lastName` VARCHAR(255) NOT NULL DEFAULT '',
+            `displayPreference` VARCHAR(20) NOT NULL DEFAULT 'username',
+            `onboardingComplete` TINYINT(1) NOT NULL DEFAULT 0,
             `emailUsers` VARCHAR(255) NOT NULL,
             `altEmail` VARCHAR(255) NOT NULL DEFAULT '',
             `pwdUsers` VARCHAR(255) NOT NULL,
-            `profilepic` VARCHAR(512) NOT NULL DEFAULT 'https://www.spinelessbound.com/img/pic.png',
+            `profilepic` VARCHAR(512) NOT NULL DEFAULT 'img/pic.png',
             `about` TEXT,
             `program` VARCHAR(255) NOT NULL DEFAULT '',
             `website` VARCHAR(512) NOT NULL DEFAULT '',
@@ -40,7 +42,7 @@ try {
             `admin` TINYINT(1) NOT NULL DEFAULT 0,
             `bkgColor` VARCHAR(50) NOT NULL DEFAULT 'inherit',
             `textColor` VARCHAR(50) NOT NULL DEFAULT 'inherit',
-            `coverPhotoURL` VARCHAR(512) NOT NULL DEFAULT 'https://www.spinelessbound.com/img/colors.jpg',
+            `coverPhotoURL` VARCHAR(512) NOT NULL DEFAULT 'img/colors.jpg',
             `coverPhotoPosition` VARCHAR(50) NOT NULL DEFAULT 'center',
             `endpoint` TEXT,
             `notiEmail` TINYINT(1) NOT NULL DEFAULT 1,
@@ -56,6 +58,11 @@ try {
             `clubDescription` TEXT,
             `isPrivate` TINYINT(1) NOT NULL DEFAULT 0,
             `inviteCode` VARCHAR(64) NOT NULL DEFAULT '',
+            `discordInviteUrl` VARCHAR(512) NOT NULL DEFAULT '',
+            `discordServerId` VARCHAR(64) NOT NULL DEFAULT '',
+            `discordWebhookUrl` VARCHAR(512) NOT NULL DEFAULT '',
+            `clubBannerUrl` VARCHAR(512) NOT NULL DEFAULT '',
+            `clubIcon` VARCHAR(512) NOT NULL DEFAULT '',
             `createdBy` INT NOT NULL DEFAULT 0,
             `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
@@ -85,6 +92,31 @@ try {
             `status` VARCHAR(20) NOT NULL DEFAULT 'pending',
             `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY `unique_club_request` (`clubId`, `userId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `discussionThreads` (
+            `threadId` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `uidUsers` VARCHAR(255) NOT NULL,
+            `title` VARCHAR(255) NOT NULL,
+            `body` TEXT NOT NULL,
+            `isPinned` TINYINT(1) NOT NULL DEFAULT 0,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `discussionReplies` (
+            `replyId` INT AUTO_INCREMENT PRIMARY KEY,
+            `threadId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `uidUsers` VARCHAR(255) NOT NULL,
+            `body` TEXT NOT NULL,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
         ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
     ");
 
@@ -140,6 +172,39 @@ try {
             `uidUsers` VARCHAR(255) NOT NULL,
             `bookId` INT NOT NULL,
             `rating` INT NOT NULL
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `bookPolls` (
+            `pollId` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubId` INT NOT NULL,
+            `createdBy` INT NOT NULL,
+            `title` VARCHAR(255) NOT NULL DEFAULT 'Vote for Next Book',
+            `status` VARCHAR(20) NOT NULL DEFAULT 'open',
+            `endsAt` DATETIME NOT NULL,
+            `winnerBookId` INT NULL DEFAULT NULL,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `bookPollOptions` (
+            `optionId` INT AUTO_INCREMENT PRIMARY KEY,
+            `pollId` INT NOT NULL,
+            `bookId` INT NOT NULL,
+            UNIQUE KEY `unique_poll_book` (`pollId`, `bookId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `bookPollVotes` (
+            `voteId` INT AUTO_INCREMENT PRIMARY KEY,
+            `pollId` INT NOT NULL,
+            `bookId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY `unique_poll_user` (`pollId`, `userId`)
         ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
     ");
 
@@ -217,15 +282,27 @@ try {
         ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
     ");
 
-    // Ensure clubId column exists on books and posts if upgrading from an older schema
+    // Incremental column migrations for existing databases
+    $migrations = [
+        ['books', 'clubId', "ALTER TABLE `books` ADD COLUMN `clubId` INT NOT NULL DEFAULT 1 AFTER `bookId`"],
+        ['posts', 'clubId', "ALTER TABLE `posts` ADD COLUMN `clubId` INT NOT NULL DEFAULT 1 AFTER `postId`"],
+        ['users', 'displayPreference', "ALTER TABLE `users` ADD COLUMN `displayPreference` VARCHAR(20) NOT NULL DEFAULT 'username' AFTER `lastName`"],
+        ['users', 'onboardingComplete', "ALTER TABLE `users` ADD COLUMN `onboardingComplete` TINYINT(1) NOT NULL DEFAULT 0 AFTER `displayPreference`"],
+        ['clubs', 'discordInviteUrl', "ALTER TABLE `clubs` ADD COLUMN `discordInviteUrl` VARCHAR(512) NOT NULL DEFAULT '' AFTER `inviteCode`"],
+        ['clubs', 'discordServerId', "ALTER TABLE `clubs` ADD COLUMN `discordServerId` VARCHAR(64) NOT NULL DEFAULT '' AFTER `discordInviteUrl`"],
+        ['clubs', 'discordWebhookUrl', "ALTER TABLE `clubs` ADD COLUMN `discordWebhookUrl` VARCHAR(512) NOT NULL DEFAULT '' AFTER `discordServerId`"],
+        ['clubs', 'clubBannerUrl', "ALTER TABLE `clubs` ADD COLUMN `clubBannerUrl` VARCHAR(512) NOT NULL DEFAULT '' AFTER `discordWebhookUrl`"],
+        ['clubs', 'clubIcon', "ALTER TABLE `clubs` ADD COLUMN `clubIcon` VARCHAR(512) NOT NULL DEFAULT '' AFTER `clubBannerUrl`"],
+    ];
+
     $colCheck = $conn->prepare("
         SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
-        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = 'clubId'
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = ?
     ");
-    foreach (['books', 'posts'] as $table) {
-        $colCheck->execute([$dbName, $table]);
+    foreach ($migrations as [$table, $col, $alterSql]) {
+        $colCheck->execute([$dbName, $table, $col]);
         if ((int) $colCheck->fetchColumn() === 0) {
-            $conn->exec("ALTER TABLE `$table` ADD COLUMN `clubId` INT NOT NULL DEFAULT 1 AFTER `" . ($table === 'books' ? 'bookId' : 'postId') . "`");
+            $conn->exec($alterSql);
         }
     }
 } catch (PDOException $e) {
