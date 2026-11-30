@@ -16,31 +16,22 @@ if(isset($_GET['email']) && !empty($_GET['email']) AND isset($_GET['hash']) && !
     $sql = "SELECT emailUsers, hash, active, uidUsers
             FROM users
             WHERE emailUsers=? AND hash=? AND active=?;";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql)) {
-      header("Location: index.php?error=sqlerror");
-      exit();
-    } else {
-      mysqli_stmt_bind_param($stmt, "ssi", $email, $hash, $unactivev);
-      mysqli_stmt_execute($stmt);
-      $result = mysqli_stmt_get_result($stmt);
-      if ($row = mysqli_fetch_assoc($result)) {
-          echo $row[emailUsers];
-          echo $row[hash];
-          echo $row[active];
+    try {
+      $stmt = $conn->prepare($sql);
+      $stmt->execute([$email, $hash, $unactivev]);
+      if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+          echo $row['emailUsers'];
+          echo $row['hash'];
+          echo $row['active'];
           $username = $row['uidUsers'];
 
           // Verify User
           $sqlupdate = "UPDATE users
                   SET active=1, hash=''
                   WHERE emailUsers=? AND hash=? AND active=?;";
-          $stmtupdate = mysqli_stmt_init($conn);
-          if (!mysqli_stmt_prepare($stmtupdate, $sqlupdate)) {
-            header("Location: verify.php?error=sqlerror");
-            exit();
-          } else {
-            mysqli_stmt_bind_param($stmtupdate, "ssi", $email, $hash, $unactivev);
-            mysqli_stmt_execute($stmtupdate);
+          try {
+            $stmtupdate = $conn->prepare($sqlupdate);
+            $stmtupdate->execute([$email, $hash, $unactivev]);
 
             //Have Book Worm Bot notify members of new member
             $rand = rand(1,5);
@@ -73,16 +64,22 @@ if(isset($_GET['email']) && !empty($_GET['email']) AND isset($_GET['hash']) && !
             curl_setopt( $ch, CURLOPT_RETURNTRANSFER, 1);
             $response = curl_exec( $ch );
 
-            mysqli_stmt_close($stmtupdate);
-            mysqli_close($conn);
+            $stmtupdate = null;
+            $conn = null;
 
 
 
             header("Location: verify.php?success");
             exit();
+          } catch (PDOException $e) {
+            header("Location: verify.php?error=sqlerror");
+            exit();
           }
 
       }
+    } catch (PDOException $e) {
+      header("Location: index.php?error=sqlerror");
+      exit();
     }
   }
 } elseif (isset($_GET['success'])) {

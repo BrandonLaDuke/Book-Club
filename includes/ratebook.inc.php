@@ -18,43 +18,39 @@ if (isset($_POST['ratebook'])) {
   } else {
 
     $sql = "SELECT uidUsers, bookId FROM bookRatings WHERE uidUsers=? AND bookId=?";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql)) {
-      header("Location: ../index.php?error=sqlerror");
-      exit();
-    } else {
-      mysqli_stmt_bind_param($stmt, "si", $uidUsers, $bookId);
-      mysqli_stmt_execute($stmt);
-      mysqli_stmt_store_result($stmt);
-      $resultCheck = mysqli_stmt_num_rows($stmt);
-      if ($resultCheck > 0) {
+    try {
+      $stmt = $conn->prepare($sql);
+      $stmt->execute([$uidUsers, $bookId]);
+      if ($stmt->fetch(PDO::FETCH_ASSOC)) {
 
         //UPDATE Rating?
         $sql3 = "UPDATE bookRatings
-        SET rating = '$rating'
-        WHERE bookId = '$bookId' AND uidUsers = '$uidUsers'";
-        $stmt2 = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmt2, $sql3)) {
-          header("Location: ../index.php?book=$idbook&error=sqlerror");
-          exit();
-        } else {
-          mysqli_stmt_execute($stmt2);
+        SET rating = ?
+        WHERE bookId = ? AND uidUsers = ?";
+        try {
+          $stmt2 = $conn->prepare($sql3);
+          $stmt2->execute([$rating, $bookId, $uidUsers]);
           header("Location: ../book.php?bookid=$bookId&success=updateRating");
+        } catch (PDOException $e) {
+          header("Location: ../index.php?book=$bookId&error=sqlerror");
+          exit();
         }
         exit();
       } else {
         $sql = "INSERT INTO bookRatings (uidUsers, bookId, rating) VALUES (?, ?, ?)";
-        $stmt = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmt, $sql)) {
-          header("Location: ../book.php?bookid=$bookId&error=sqlerror");
-          exit();
-        } else {
-          mysqli_stmt_bind_param($stmt, "sii", $uidUsers, $bookId, $rating);
-          mysqli_stmt_execute($stmt);
+        try {
+          $stmt = $conn->prepare($sql);
+          $stmt->execute([$uidUsers, $bookId, $rating]);
           header("Location: ../book.php?bookid=$bookId&success=addRating");
+          exit();
+        } catch (PDOException $e) {
+          header("Location: ../book.php?bookid=$bookId&error=sqlerror");
           exit();
         }
       }
+    } catch (PDOException $e) {
+      header("Location: ../index.php?error=sqlerror");
+      exit();
     }
   }
 }

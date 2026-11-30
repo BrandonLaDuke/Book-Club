@@ -2,12 +2,12 @@
 require 'dbh.inc.php';
 
 // Getting data from user table
-$result = mysqli_query($conn, "SELECT uidUsers, endpoint FROM users");
+$stmt = $conn->query("SELECT uidUsers, endpoint FROM users");
 
 
 // Storing in array
 $data = array();
-while ($row = mysqli_fetch_assoc($result)) {
+while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
   $data[] = $row;
 }
 

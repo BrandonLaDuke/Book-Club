@@ -66,79 +66,62 @@ if (isset($_POST['signup-submit'])) {
     exit();
   }
   else {
-    $sql = "SELECT uidUsers FROM users WHERE uidUsers=?";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql)) {
-      header("Location: ../index.php?error=sqlerror#createAccount");
-      exit();
-    } else {
-      mysqli_stmt_bind_param($stmt, "s", $username);
-      mysqli_stmt_execute($stmt);
-      mysqli_stmt_store_result($stmt);
-      $resultCheck = mysqli_stmt_num_rows($stmt);
-      if ($resultCheck > 0) {
+    try {
+      $sql = "SELECT uidUsers FROM users WHERE uidUsers=?";
+      $stmt = $conn->prepare($sql);
+      $stmt->execute([$username]);
+      if ($stmt->fetch(PDO::FETCH_ASSOC)) {
         header("Location: ../index.php?error=usertaken&mail=".$email."#createAccount");
         exit();
       } else {
         $sql = "SELECT emailUsers FROM users WHERE emailUsers=?";
-        $stmt = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmt, $sql)) {
-          header("Location: ../index.php?error=sqlerror");
+        $stmt = $conn->prepare($sql);
+        $stmt->execute([$email]);
+        if ($stmt->fetch(PDO::FETCH_ASSOC)) {
+          header("Location: ../index.php?error=existingaccount&uid=".$username."#createAccount");
           exit();
         } else {
-          mysqli_stmt_bind_param($stmt, "s", $email);
-          mysqli_stmt_execute($stmt);
-          mysqli_stmt_store_result($stmt);
-          $resultCheck = mysqli_stmt_num_rows($stmt);
-          if ($resultCheck > 0) {
-            header("Location: ../index.php?error=existingaccount&uid=".$username."#createAccount");
-            exit();
-          } else {
-            $sql = "INSERT INTO users (uidUsers, firstName, lastName, emailUsers, altEmail, pwdUsers, profilepic, about, program, website, goodreads, hash, active, admin, bkgColor, textColor, coverPhotoURL, coverPhotoPosition, endpoint, notiEmail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-            $stmt = mysqli_stmt_init($conn);
-            if (!mysqli_stmt_prepare($stmt, $sql)) {
-              header("Location: ../index.php?error=sqlerror#createAccount");
-              exit();
-            } else {
-              $hashedPwd = password_hash($password, PASSWORD_DEFAULT);
-              mysqli_stmt_bind_param($stmt, "ssssssssssssiisssssi", $username, $firstName, $lastName, $email, $altEmail, $hashedPwd, $profilepic, $about, $program, $website, $goodreads, $hash, $active, $admin, $bkgColor, $textColor, $coverPhotoURL, $coverPhotoPosition, $endpoint, $notiEmail);
-              mysqli_stmt_execute($stmt);
+          $sql = "INSERT INTO users (uidUsers, firstName, lastName, emailUsers, altEmail, pwdUsers, profilepic, about, program, website, goodreads, hash, active, admin, bkgColor, textColor, coverPhotoURL, coverPhotoPosition, endpoint, notiEmail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+          $stmt = $conn->prepare($sql);
+          $hashedPwd = password_hash($password, PASSWORD_DEFAULT);
+          $stmt->execute([$username, $firstName, $lastName, $email, $altEmail, $hashedPwd, $profilepic, $about, $program, $website, $goodreads, $hash, $active, $admin, $bkgColor, $textColor, $coverPhotoURL, $coverPhotoPosition, $endpoint, $notiEmail]);
 
-              // Return Success - Valid Email
-              $msg = 'Your account has been made, <br /> please verify it by clicking the activation link that has been send to your email.';
-              // Send verification link by email
-              $to = $email;
-              $subject = 'Signup Verification | Spineless Bound';
-              $message = '
+          // Return Success - Valid Email
+          $msg = 'Your account has been made, <br /> please verify it by clicking the activation link that has been send to your email.';
+          // Send verification link by email
+          $to = $email;
+          $subject = 'Signup Verification | Spineless Bound';
+          $message = '
 
-              Thanks for signing up to be a member of Spineless Bound, the Sullivan University Bookclub!
-              Your account has been created, you can login with the following credentials after you have activated your account by clicking the url below.
+          Thanks for signing up to be a member of Spineless Bound, the Sullivan University Bookclub!
+          Your account has been created, you can login with the following credentials after you have activated your account by clicking the url below.
 
-              --------------------------------------
-              Username: '.$email.'
-              Password: '.$password.'
-              --------------------------------------
+          --------------------------------------
+          Username: '.$email.'
+          Password: '.$password.'
+          --------------------------------------
 
-              Please click this link to activate your account:
-              https://www.spinelessbound.com/verify.php?email='.$email.'&hash='.$hash.'
+          Please click this link to activate your account:
+          https://www.spinelessbound.com/verify.php?email='.$email.'&hash='.$hash.'
 
-              Spineless Bound
-              Sullivan University
-              2222 Wendell Ave
-              Louisville, KY 40205
-              '; // End message
-              $headers = 'From:noreply@spinelessbound.com' . "\r\n"; // Set from headers
-              mail($to, $subject, $message, $headers); // Send our email
-              // End email
-              header("Location: ../index.php?success=signup&mail=" . $to);
-            }
-          }
+          Spineless Bound
+          Sullivan University
+          2222 Wendell Ave
+          Louisville, KY 40205
+          '; // End message
+          $headers = 'From:noreply@spinelessbound.com' . "\r\n"; // Set from headers
+          mail($to, $subject, $message, $headers); // Send our email
+          // End email
+          header("Location: ../index.php?success=signup&mail=" . $to);
         }
       }
+    } catch (PDOException $e) {
+      header("Location: ../index.php?error=sqlerror#createAccount");
+      exit();
     }
   }
-  mysqli_stmt_close($stmt);
-  mysqli_close($conn);
+  $stmt = null;
+  $conn = null;
 
 } else if (isset($_POST['forgotpassword'])) {
   require 'dbh.inc.php';
@@ -147,16 +130,10 @@ if (isset($_POST['signup-submit'])) {
   $hash = md5( rand(0,1000) );
 
   $sql = "SELECT * FROM users WHERE emailUsers=? OR altEmail=?;";
-  $stmt = mysqli_stmt_init($conn);
-
-  if (!mysqli_stmt_prepare($stmt, $sql)) {
-    header("Location: ../index.php?error=sqlerror");
-    exit();
-  } else {
-    mysqli_stmt_bind_param($stmt, "ss", $email, $email);
-    mysqli_stmt_execute($stmt);
-    $result = mysqli_stmt_get_result($stmt);
-    if ($row = mysqli_fetch_assoc($result)) {
+  try {
+    $stmt = $conn->prepare($sql);
+    $stmt->execute([$email, $email]);
+    if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
       if ($email !== $row['emailUsers'] && $email !== $row['altEmail'] ) {
         header("Location: ../passwordreset.php?error=usernotfound");
         exit();
@@ -164,14 +141,11 @@ if (isset($_POST['signup-submit'])) {
         $username = $row['uidUsers'];
         $uid = $row['idUsers'];
         $sqlreset = "UPDATE users
-        SET hash = '$hash'
-        WHERE idUsers = '$uid'";
-        $stmt2 = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmt2, $sqlreset)) {
-          header("Location: ../index.php&error=sqlerror");
-          exit();
-        } else {
-          mysqli_stmt_execute($stmt2);
+        SET hash = ?
+        WHERE idUsers = ?";
+        try {
+          $stmt2 = $conn->prepare($sqlreset);
+          $stmt2->execute([$hash, $uid]);
           $msg = 'An email has been sent to: '. $email .', <br /> click the link you recieve to create a new password.';
           // Send verification link by email
           $to = $email;
@@ -192,13 +166,19 @@ if (isset($_POST['signup-submit'])) {
           mail($to, $subject, $message, $headers); // Send our email
           // End email
           header("Location: ../index.php?success=pwdmessagesent&email=$email");
+        } catch (PDOException $e) {
+          header("Location: ../index.php?error=sqlerror");
+          exit();
         }
       }
     }
+  } catch (PDOException $e) {
+    header("Location: ../index.php?error=sqlerror");
+    exit();
   }
-  mysqli_stmt_close($stmt);
-  mysqli_stmt_close($stmt2);
-  mysqli_close($conn);
+  $stmt = null;
+  $stmt2 = null;
+  $conn = null;
 } else if (isset($_POST['updatepassword'])) {
   require 'dbh.inc.php';
 
@@ -220,19 +200,19 @@ if (isset($_POST['signup-submit'])) {
     //Finish this make sure hash is required to match to reset password
     $hashedPwd = password_hash($password, PASSWORD_DEFAULT);
     $sqlresetpwd = "UPDATE users
-    SET pwdUsers = '$hashedPwd', hash = '$empty'
-    WHERE uidUsers = '$username' AND hash = '$hash'";
-    $stmtresetpwd = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmtresetpwd, $sqlresetpwd)) {
+    SET pwdUsers = ?, hash = ?
+    WHERE uidUsers = ? AND hash = ?";
+    try {
+      $stmtresetpwd = $conn->prepare($sqlresetpwd);
+      $stmtresetpwd->execute([$hashedPwd, $empty, $username, $hash]);
+      header("Location: ../index.php?success=passwordreset");
+    } catch (PDOException $e) {
       header("Location: ../index.php?passwordreset=fail&error=sqlerror");
       exit();
-    } else {
-      mysqli_stmt_execute($stmtresetpwd);
-      header("Location: ../index.php?success=passwordreset");
     }
   }
-  mysqli_stmt_close($stmtresetpwd);
-  mysqli_close($conn);
+  $stmtresetpwd = null;
+  $conn = null;
 } else {
   header("Location: ../index.php");
   exit();

@@ -10,16 +10,10 @@ $cookie = isset($_COOKIE['rememberme']) ? $_COOKIE['rememberme'] : '';
         $usertoken = fetchTokenByUserName($user);
         if (hash_equals($usertoken, $token)) {
           $sql = "SELECT * FROM users WHERE uidUsers=?;";
-          $stmt = mysqli_stmt_init($conn);
-
-          if (!mysqli_stmt_prepare($stmt, $sql)) {
-            header("Location: ../index.php?error=sqlerror");
-            exit();
-          } else {
-            mysqli_stmt_bind_param($stmt, "i", $user);
-            mysqli_stmt_execute($stmt);
-            $result = mysqli_stmt_get_result($stmt);
-            if ($row = mysqli_fetch_assoc($result)) {
+          try {
+            $stmt = $conn->prepare($sql);
+            $stmt->execute([$user]);
+            if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
               $_SESSION['userId'] = $row['idUsers'];
               $_SESSION['userUid'] = $row['uidUsers'];
               $_SESSION['firstName'] = $row['firstName'];
@@ -27,6 +21,9 @@ $cookie = isset($_COOKIE['rememberme']) ? $_COOKIE['rememberme'] : '';
               $_SESSION['profilepic'] = $row['profilepic'];
               $_SESSION['admin'] = $row['admin'];
             }
+          } catch (PDOException $e) {
+            header("Location: ../index.php?error=sqlerror");
+            exit();
           }
         }
     } ?>
@@ -110,19 +107,18 @@ $cookie = isset($_COOKIE['rememberme']) ? $_COOKIE['rememberme'] : '';
         $notiID = $_GET['notiId'];
         $sqlUpdateNoti = "UPDATE notifications
         SET notiStatus = 0
-        WHERE notiHash = '$notiID';";
-        $stmtUpdateNoti = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmtUpdateNoti, $sqlUpdateNoti)) {
+        WHERE notiHash = ?;";
+        try {
+          $stmtUpdateNoti = $conn->prepare($sqlUpdateNoti);
+          $stmtUpdateNoti->execute([$notiID]);
+        } catch (PDOException $e) {
           echo '<p class="bookworm-msg error">Hmm... Looks like your password is incorrect.</p>';
-        } else {
-          mysqli_stmt_execute($stmtUpdateNoti);
         }
       }
     }
     $sql = "SELECT announcement FROM announcements WHERE idAnnouncement=1;";
-    $result = mysqli_query($conn, $sql);
-    $resultCheck = mysqli_num_rows($result);
-    if ($row = mysqli_fetch_assoc($result)) { ?>
+    $stmt = $conn->query($sql);
+    if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) { ?>
       <?php if ($row['announcement'] != "") {
         if ($_GET['success'] == "login") { ?>
         <p class="bookworm-msg announcement dont-break-out"><?php
@@ -165,12 +161,10 @@ $cookie = isset($_COOKIE['rememberme']) ? $_COOKIE['rememberme'] : '';
       <?php
       $profilesql = "SELECT *
       FROM users
-      WHERE uidUsers = \"$_SESSION[userUid]\"";
-      $profileresult = mysqli_query($conn, $profilesql);
-      $profileResultCheck = mysqli_num_rows($profileresult);
-      if ($profileResultCheck > 0) {
-        $ProfileRow = mysqli_fetch_assoc($profileresult);
-      }
+      WHERE uidUsers = ?";
+      $profilestmt = $conn->prepare($profilesql);
+      $profilestmt->execute([$_SESSION['userUid']]);
+      $ProfileRow = $profilestmt->fetch(PDO::FETCH_ASSOC);
       if (isset($ProfileRow['firstName'])) {
         echo "<p class=\"welcome-msg\">Welcome, " . $ProfileRow['firstName'] . "!</p>";
       } else { ?>
@@ -239,11 +233,11 @@ if ($_SESSION['admin']) { ?>
               <a href="notifications.php" class="nav__link <?php
               $sql = "SELECT *
               FROM notifications
-              WHERE notiRecever = '$_SESSION[userUid]' AND notiStatus = '1'
+              WHERE notiRecever = ? AND notiStatus = '1'
               ORDER BY notificationID DESC;";
-              $result = mysqli_query($conn, $sql);
-              $resultCheck = mysqli_num_rows($result);
-              if ($resultCheck > 0) { echo 'nav__link__notifications_new'; } ?> " id="nav__link__notifications">
+              $stmt = $conn->prepare($sql);
+              $stmt->execute([$_SESSION['userUid']]);
+              if ($stmt->fetch(PDO::FETCH_ASSOC)) { echo 'nav__link__notifications_new'; } ?> " id="nav__link__notifications">
                 <i class="material-icons nav__icon">notifications</i>
                 <span class="nav__text">Notifications</span>
               </a>

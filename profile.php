@@ -12,11 +12,11 @@ if (isset($_GET['error'])) {
  ?>
   <?php if (isset($_SESSION['userId'])) {
     $sql = "SELECT * FROM users;";
-    $result = mysqli_query($conn, $sql);
-    $resultCheck = mysqli_num_rows($result);
+    $stmt = $conn->query($sql);
+    $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $match = false;
-    if ($resultCheck > 0) {
-    while ($row = mysqli_fetch_assoc($result)) {
+    if (count($users) > 0) {
+    foreach ($users as $row) {
     if ($row['uidUsers'] == $_GET['user']) {
       $match = true; ?>
       <style media="screen">
@@ -82,15 +82,15 @@ if (isset($_GET['error'])) {
 
       <div class="books-suggested">
   <?php $sql = "SELECT * FROM books;";
-        $result = mysqli_query($conn, $sql);
-        $resultCheck = mysqli_num_rows($result); ?>
+        $booksStmt = $conn->query($sql);
+        $books = $booksStmt->fetchAll(PDO::FETCH_ASSOC); ?>
         <h1 class="head-txt">Books Suggested</h1>
         <div class="book-grid">
-  <?php if ($resultCheck > 0) {
-          while ($row1 = mysqli_fetch_assoc($result)) {
+  <?php if (count($books) > 0) {
+          foreach ($books as $row1) {
             if ($row1['chosenBy'] == $_GET['user']) {
               $match = true;
-              if ($resultCheck > 0) { ?>
+              if (count($books) > 0) { ?>
           <div class="book">
             <a href="book.php?bookid=<?php echo $row1['bookId']; ?>">
               <img src="<?php echo $row1['coverArtURL']; ?>" />

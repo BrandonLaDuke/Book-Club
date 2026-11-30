@@ -21,11 +21,11 @@
 <div class="new-profile-grid">
   <?php $bookIdNum = $_GET['bookid'];
     $sql = "SELECT * FROM books;";
-    $result = mysqli_query($conn, $sql);
-    $resultCheck = mysqli_num_rows($result);
+    $stmt = $conn->query($sql);
+    $books = $stmt->fetchAll(PDO::FETCH_ASSOC);
     $match = false;
-    if ($resultCheck > 0) {
-      while ($row = mysqli_fetch_assoc($result)) {
+    if (count($books) > 0) {
+      foreach ($books as $row) {
         if ($row['bookId'] == $_GET['bookid']) {
           $idOfBook = $row['bookId'];
           $match = true; ?>
@@ -46,14 +46,16 @@
    //Get user rating only
 
 
-   $sqlRating = "SELECT AVG(`rating`) AS `rating` FROM `bookRatings` WHERE `bookId` = ".$idOfBook."";
-             if(!$resultRating = $conn->query($sqlRating)){
-               error('There was an error running the query [' . $conn->error . ']');
-             } else {
-             // Fetch the average rating
-             $data = $resultRating->fetch_assoc();
-             $avgRating = $data['rating'];
-           }
+   $sqlRating = "SELECT AVG(`rating`) AS `rating` FROM `bookRatings` WHERE `bookId` = ?";
+   try {
+     $stmtRating = $conn->prepare($sqlRating);
+     $stmtRating->execute([$idOfBook]);
+     // Fetch the average rating
+     $data = $stmtRating->fetch(PDO::FETCH_ASSOC);
+     $avgRating = $data['rating'];
+   } catch (PDOException $e) {
+     error('There was an error running the query [' . $e->getMessage() . ']');
+   }
    ?>
    <div class="rating rating-avg">
      <div class="avg-rating">
@@ -128,12 +130,10 @@
   <?php
   $profilesql = "SELECT *
   FROM users
-  WHERE uidUsers = \"$row[chosenBy]\"";
-  $profileresult = mysqli_query($conn, $profilesql);
-  $profileResultCheck = mysqli_num_rows($profileresult);
-  if ($profileResultCheck > 0) {
-    $ProfileRow = mysqli_fetch_assoc($profileresult);
-  }
+  WHERE uidUsers = ?";
+  $profilestmt = $conn->prepare($profilesql);
+  $profilestmt->execute([$row['chosenBy']]);
+  $ProfileRow = $profilestmt->fetch(PDO::FETCH_ASSOC);
   ?>
   <?php if ($ProfileRow['firstName'] != "" || $ProfileRow['lastName'] != "") { ?>
     <span class="suggested-by">Suggested by <a href="profile.php?user=<?php echo $row['chosenBy']; ?>"><?php echo $ProfileRow['firstName'] ?> <?php echo $ProfileRow['lastName'] ?></a></span>
@@ -186,13 +186,13 @@
 
   <?php
   $sqlcomment = "SELECT * FROM booksComments;";
-  $resultComment = mysqli_query($conn, $sqlcomment);
-  $resultCheckComment = mysqli_num_rows($resultComment); ?>
+  $stmtComment = $conn->query($sqlcomment);
+  $comments = $stmtComment->fetchAll(PDO::FETCH_ASSOC); ?>
 
     <div class="postComments">
       <?php
-      if ($resultCheckComment > 0) {
-        while ($rowComment = mysqli_fetch_assoc($resultComment)) {
+      if (count($comments) > 0) {
+        foreach ($comments as $rowComment) {
           $count = $count++;
           if ($rowComment['bookId'] == $_GET['bookid']) {
             ?>

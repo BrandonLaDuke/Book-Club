@@ -9,9 +9,8 @@
       <?php
 
       $sql = "SELECT * FROM users WHERE active = 1 ORDER BY uidUsers ASC;";
-      $result = mysqli_query($conn, $sql);
-      $resultCheck = mysqli_num_rows($result);
-      while ($row = mysqli_fetch_assoc($result)) { ?>
+      $stmt = $conn->query($sql);
+      while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) { ?>
 
           <div class="usercard">
             <img src="<?php echo $row['profilepic']; ?>" alt="Person" class="card__image">

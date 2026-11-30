@@ -22,11 +22,8 @@ if (isset($_POST['post'])) {
 
 
   $sql = "INSERT INTO posts (uidUsers, postText, postImg, yTVideo, likeNumPost) VALUES (?, ?, ?, ?, ?)";
-  $stmt = mysqli_stmt_init($conn);
-  if (!mysqli_stmt_prepare($stmt, $sql)) {
-    header("Location: ../index.php?error=sqlerror");
-    exit();
-  } else {
+  try {
+    $stmt = $conn->prepare($sql);
     $postimage = $_FILES['postimage'];
     if ($postimage['name'] != "") {
       $postimage = $_FILES['postimage'];
@@ -66,48 +63,51 @@ if (isset($_POST['post'])) {
       $postimageUrl = "";
     }
 
-    mysqli_stmt_bind_param($stmt, "ssssi", $username, $posttext, $postimageUrl, $youtube, $likenum);
-    mysqli_stmt_execute($stmt);
+    $stmt->execute([$username, $posttext, $postimageUrl, $youtube, $likenum]);
 
 
 
     header("Location: ../index.php?success=post&image=$postimageUrl");
     exit();
+  } catch (PDOException $e) {
+    header("Location: ../index.php?error=sqlerror");
+    exit();
   }
 
-    mysqli_stmt_close($stmt);
-    mysqli_close($conn);
+    $stmt = null;
+    $conn = null;
 } else if (isset($_POST['save'])) {
   require 'dbh.inc.php';
   // GET Variables
   $username = $_POST['userUid'];
   $postID = $_POST['postId'];
-  $posttext = $conn -> real_escape_string($_POST['posttext']);
+  $posttext = $_POST['posttext'];
 
-  $sql = "UPDATE posts SET postText = '$posttext' WHERE postId = '$postID'";
-  $stmt = mysqli_stmt_init($conn);
-  if (!mysqli_stmt_prepare($stmt, $sql)) {
-    header("Location: ../index.php?error=sqlerror");
-    exit();
-  } else {
-    mysqli_stmt_execute($stmt);
+  $sql = "UPDATE posts SET postText = ? WHERE postId = ?";
+  try {
+    $stmt = $conn->prepare($sql);
+    $stmt->execute([$posttext, $postID]);
     header("Location: ../index.php?success=postupdated");
     exit();
+  } catch (PDOException $e) {
+    header("Location: ../index.php?error=sqlerror");
+    exit();
   }
-  mysqli_stmt_close($stmt);
-  mysqli_close($conn);
+  $stmt = null;
+  $conn = null;
 } else if (isset($_POST['delete'])) {
   require 'dbh.inc.php';
   // GET Variables
   $username = $_POST['userUid'];
   $postID = $_POST['postId'];
 
-  $sql = "DELETE FROM posts WHERE uidUsers = '$username' AND postId = '$postID'";
-  $result = mysqli_query($conn, $sql);
+  $sql = "DELETE FROM posts WHERE uidUsers = ? AND postId = ?";
+  $stmt = $conn->prepare($sql);
+  $stmt->execute([$username, $postID]);
 
   header("Location: ../index.php?success=postdeleted");
 
-  mysqli_close($conn);
+  $conn = null;
 } else {
   header("Location: ../index.php");
   exit();

@@ -42,11 +42,8 @@ if (isset($_POST['add-book-submit'])) {
     exit();
   } else {
     $sql = "INSERT INTO books (bookTitle, bookAuthor, chosenBy, coverArtURL, chapter, pageNumber, customGoal, readingStatus, groupPicture, whereToBuy, bookDescription) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql)) {
-      header("Location: ../library.php?queue&error=sqlerror");
-      exit();
-    } else {
+    try {
+      $stmt = $conn->prepare($sql);
       if (in_array($coverartActualExt, $allowed)) {
         if ($coverartError === 0) {
           if ($coverartSize < 1000000) {
@@ -71,13 +68,15 @@ if (isset($_POST['add-book-submit'])) {
         header("Location: ../library.php?queue&error=invalidFileType");
         exit();
       }
-      mysqli_stmt_bind_param($stmt, "sssssisisss", $booktitle, $author, $chosenby, $coverArtUrl, $chapter, $pageNumber, $customGoal, $readingStatus, $groupPicture, $whereToBuy, $description);
-      mysqli_stmt_execute($stmt);
+      $stmt->execute([$booktitle, $author, $chosenby, $coverArtUrl, $chapter, $pageNumber, $customGoal, $readingStatus, $groupPicture, $whereToBuy, $description]);
       header("Location: ../library.php?startbook&success=addBook&bookTitle=$booktitle");
-      }
+    } catch (PDOException $e) {
+      header("Location: ../library.php?queue&error=sqlerror");
+      exit();
     }
-    mysqli_stmt_close($stmt);
-    mysqli_close($conn);
+    }
+    $stmt = null;
+    $conn = null;
   } else if (isset($_POST['start-reading'])) {
     require 'dbh.inc.php';
 
@@ -91,34 +90,27 @@ if (isset($_POST['add-book-submit'])) {
     // Reading Queue = 2
 
     //Update $previousBook to $previousBookNewStatus
-    $sqlR = "UPDATE books
-    SET readingStatus = '$previousBookNewStatus'
-    WHERE readingStatus = '$previousBook'";
-    $stmtR = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmtR, $sqlR)) {
-      header("Location: ../library.php?startbook&error=sqlerror");
-      exit();
-    } else {
-      mysqli_stmt_execute($stmtR);
+    try {
+      $sqlR = "UPDATE books
+      SET readingStatus = ?
+      WHERE readingStatus = ?";
+      $stmtR = $conn->prepare($sqlR);
+      $stmtR->execute([$previousBookNewStatus, $previousBook]);
 
       $sql = "UPDATE books
-      SET readingStatus = '$readingStatus'
-      WHERE bookId = '$idbook'";
-      $stmt = mysqli_stmt_init($conn);
-      if (!mysqli_stmt_prepare($stmt, $sql)) {
-        header("Location: ../library.php?startbook&error=sqlerror");
-        exit();
-      } else {
-        mysqli_stmt_execute($stmt);
+      SET readingStatus = ?
+      WHERE bookId = ?";
+      $stmt = $conn->prepare($sql);
+      $stmt->execute([$readingStatus, $idbook]);
 
-        //Add Bookworm here
+      //Add Bookworm here
 
-        header("Location: ../index.php?success=startbook&booktitle=$booktitle");
-        }
-
-        mysqli_stmt_close($stmt);
-        mysqli_close($conn);
+      header("Location: ../index.php?success=startbook&booktitle=$booktitle");
+    } catch (PDOException $e) {
+      header("Location: ../library.php?startbook&error=sqlerror");
+      exit();
     }
 
-
+    $stmt = null;
+    $conn = null;
   }

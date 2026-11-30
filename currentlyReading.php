@@ -1,8 +1,7 @@
 
   <?php $sql = "SELECT * FROM books WHERE readingStatus = 1;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
-  if ($row = mysqli_fetch_assoc($result)) { ?>
+  $stmt = $conn->query($sql);
+  if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) { ?>
   <h4>Currently Reading</h4>
   <div class="currenty-reading">
     <div class="cur-text">
@@ -12,12 +11,10 @@
       <?php
       $profilesql = "SELECT *
       FROM users
-      WHERE uidUsers = \"$row[chosenBy]\"";
-      $profileresult = mysqli_query($conn, $profilesql);
-      $profileResultCheck = mysqli_num_rows($profileresult);
-      if ($profileResultCheck > 0) {
-        $ProfileRow = mysqli_fetch_assoc($profileresult);
-      }
+      WHERE uidUsers = ?";
+      $profilestmt = $conn->prepare($profilesql);
+      $profilestmt->execute([$row['chosenBy']]);
+      $ProfileRow = $profilestmt->fetch(PDO::FETCH_ASSOC);
       ?>
       <?php if ($ProfileRow['firstName'] != "" || $ProfileRow['lastName'] != "") {
         echo "<h3>Selected by " . $ProfileRow['firstName'] . " " . $ProfileRow['lastName'] . "</h3>";
