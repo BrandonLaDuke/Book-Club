@@ -53,6 +53,18 @@ if (!function_exists('isClubAdmin')) {
     }
 }
 
+if (!function_exists('isClubStaff')) {
+    function isClubStaff(PDO $conn, int $userId, int $clubId): bool {
+        if (!empty($_SESSION['admin'])) {
+            return true;
+        }
+        $stmt = $conn->prepare("SELECT role FROM clubMembers WHERE clubId = ? AND userId = ?");
+        $stmt->execute([$clubId, $userId]);
+        $row = $stmt->fetch(PDO::FETCH_ASSOC);
+        return $row && in_array($row['role'], ['admin', 'moderator'], true);
+    }
+}
+
 if (!function_exists('generateInviteCode')) {
     function generateInviteCode(int $length = 8): string {
         $chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';

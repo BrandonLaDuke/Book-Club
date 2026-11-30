@@ -98,9 +98,9 @@
         <input type="hidden" name="clearClubIcon" id="${prefix}-clear-flag" value="0">
         <div class="icon-picker-grid">
           ${CLUB_ICON_PRESETS.map((ic) => {
-            const val = `icon:${ic}`;
-            return `<button type="button" class="icon-option ${currentIcon === val ? 'selected' : ''}" data-icon="${val}" title="${ic.replace(/_/g, ' ')}"><span class="material-icons-round">${ic}</span></button>`;
-          }).join('')}
+      const val = `icon:${ic}`;
+      return `<button type="button" class="icon-option ${currentIcon === val ? 'selected' : ''}" data-icon="${val}" title="${ic.replace(/_/g, ' ')}"><span class="material-icons-round">${ic}</span></button>`;
+    }).join('')}
         </div>
       </div>
     `;
@@ -600,13 +600,8 @@
         <div class="stream-col">
           <div class="card composer">
             <form id="post-composer-form">
-              <textarea name="postText" placeholder="What are you reading right now, ${esc(state.user.displayName)}?"></textarea>
-              <div class="composer__footer">
-                <label class="btn-secondary" style="cursor:pointer">
-                  <span class="material-icons-round" style="font-size:18px">add_photo_alternate</span>
-                  <span id="post-img-label">Add Photo</span>
-                  <input type="file" name="postImage" id="post-img-input" accept="image/*" class="hidden">
-                </label>
+              <textarea name="postText" placeholder="What are you reading right now, ${esc(state.user.displayName)}?" required></textarea>
+              <div class="composer__footer" style="justify-content:flex-end">
                 <button type="submit" class="btn-gradient">Post Update</button>
               </div>
             </form>
@@ -694,14 +689,11 @@
       </div>
     `;
 
-    document.getElementById('post-img-input').onchange = (e) => {
-      document.getElementById('post-img-label').textContent = e.target.files[0] ? e.target.files[0].name : 'Add Photo';
-    };
-
     document.getElementById('post-composer-form').onsubmit = async (e) => {
       e.preventDefault();
+      const postText = new FormData(e.target).get('postText');
       try {
-        await api('post_create', { method: 'POST', body: new FormData(e.target), isFormData: true });
+        await api('post_create', { method: 'POST', body: { postText } });
         toast('Posted to club stream!');
         renderStreamView();
       } catch (err) { toast(err.message, true); }
@@ -855,9 +847,9 @@
 
           <div class="poll-options">
             ${activePoll.options.map((o) => {
-              const pct = activePoll.totalVotes > 0 ? Math.round((o.voteCount / activePoll.totalVotes) * 100) : 0;
-              const isVoted = activePoll.myVoteBookId === o.bookId;
-              return `
+      const pct = activePoll.totalVotes > 0 ? Math.round((o.voteCount / activePoll.totalVotes) * 100) : 0;
+      const isVoted = activePoll.myVoteBookId === o.bookId;
+      return `
                 <div class="poll-option ${isVoted ? 'voted' : ''}">
                   <img class="open-book-btn" data-id="${o.bookId}" src="${esc(o.coverArtURL)}" alt="">
                   <div class="poll-option__main">
@@ -873,7 +865,7 @@
                   </button>
                 </div>
               `;
-            }).join('')}
+    }).join('')}
           </div>
         </div>
       ` : ''}
@@ -1438,6 +1430,34 @@
     $app.innerHTML = `<div class="empty-state">Loading club profile...</div>`;
     const data = await api('club_profile');
     const c = data.club;
+    const pendingCount = (data.pendingRequests || []).length;
+    const adminCount = (data.members || []).filter((m) => m.role === 'admin').length;
+
+    const roleBadgeHtml = (role) => {
+      if (role === 'admin') return `<span class="badge badge--admin" style="margin-top:4px">Club Admin</span>`;
+      if (role === 'moderator') return `<span class="badge badge--mod" style="margin-top:4px">Moderator</span>`;
+      return '';
+    };
+
+    const pendingRequestsHtml = pendingCount > 0 ? `
+      <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
+        <h4 style="margin:0 0 10px">Pending Join Requests (${pendingCount})</h4>
+        <div class="form-stack">
+          ${data.pendingRequests.map((r) => `
+            <div style="display:flex;justify-content:space-between;align-items:center;background:var(--surface-2);padding:10px 14px;border-radius:10px;gap:10px;flex-wrap:wrap">
+              <div style="display:flex;align-items:center;gap:10px">
+                <img class="avatar avatar--sm" src="${esc(r.profilepic)}" alt="">
+                <div><strong>${esc(r.displayName)}</strong> <span style="color:var(--text-muted);font-size:0.82rem">@${esc(r.uidUsers)}</span></div>
+              </div>
+              <div style="display:flex;gap:8px">
+                <button class="btn-gradient req-decision-btn" data-id="${r.requestId}" data-decision="approve" style="padding:6px 14px;font-size:0.82rem">Approve</button>
+                <button class="btn-danger req-decision-btn" data-id="${r.requestId}" data-decision="reject" style="padding:6px 14px;font-size:0.82rem">Reject</button>
+              </div>
+            </div>
+          `).join('')}
+        </div>
+      </div>
+    ` : '';
 
     $app.innerHTML = `
       <div class="club-banner">
@@ -1457,15 +1477,31 @@
             </div>
           </div>
         </div>
-        <div style="display:flex;flex-wrap:wrap;gap:10px">
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
           ${c.discordInviteUrl ? `<a href="${esc(c.discordInviteUrl)}" target="_blank" rel="noopener" class="btn-discord"><span class="material-icons-round">headset_mic</span>Join Discord</a>` : ''}
+          ${data.isAdmin ? `
+            <button class="btn-secondary" id="toggle-admin-settings-btn">
+              <span class="material-icons-round" style="font-size:18px">settings</span>
+              <span>Admin Settings</span>
+              ${pendingCount > 0 ? `<span class="nav-badge" style="margin-left:4px">${pendingCount}</span>` : ''}
+            </button>
+          ` : (data.isStaff && pendingCount > 0 ? `
+            <button class="btn-secondary" id="toggle-mod-requests-btn">
+              <span class="material-icons-round" style="font-size:18px">person_add</span>
+              <span>Join Requests</span>
+              <span class="nav-badge" style="margin-left:4px">${pendingCount}</span>
+            </button>
+          ` : '')}
           <button class="btn-danger" id="leave-club-btn">Leave Club</button>
         </div>
       </div>
 
       ${data.isAdmin ? `
-        <div class="card" style="margin-bottom:22px">
-          <h3 style="margin-top:0">Club Admin Settings</h3>
+        <div class="card hidden" id="club-admin-panel" style="margin-bottom:22px">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+            <h3 style="margin:0">Club Admin Settings</h3>
+            <button type="button" class="btn-icon" id="close-admin-settings-btn" title="Hide Settings"><span class="material-icons-round">expand_less</span></button>
+          </div>
           <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-bottom:18px">
             <span>Invite Code:</span>
             <span class="invite-code-box" id="club-invite-code">${esc(c.inviteCode)}</span>
@@ -1501,41 +1537,47 @@
             <button type="submit" class="btn-gradient" style="align-self:flex-start">Save Club Settings</button>
           </form>
 
-          ${data.pendingRequests.length > 0 ? `
-            <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
-              <h4 style="margin:0 0 10px">Pending Join Requests (${data.pendingRequests.length})</h4>
-              <div class="form-stack">
-                ${data.pendingRequests.map((r) => `
-                  <div style="display:flex;justify-content:space-between;align-items:center;background:var(--surface-2);padding:10px 14px;border-radius:10px">
-                    <div style="display:flex;align-items:center;gap:10px">
-                      <img class="avatar avatar--sm" src="${esc(r.profilepic)}" alt="">
-                      <div><strong>${esc(r.displayName)}</strong> <span style="color:var(--text-muted);font-size:0.82rem">@${esc(r.uidUsers)}</span></div>
-                    </div>
-                    <div style="display:flex;gap:8px">
-                      <button class="btn-gradient req-decision-btn" data-id="${r.requestId}" data-decision="approve" style="padding:6px 14px;font-size:0.82rem">Approve</button>
-                      <button class="btn-danger req-decision-btn" data-id="${r.requestId}" data-decision="reject" style="padding:6px 14px;font-size:0.82rem">Reject</button>
-                    </div>
-                  </div>
-                `).join('')}
-              </div>
-            </div>
-          ` : ''}
+          ${pendingRequestsHtml}
         </div>
-      ` : ''}
+      ` : (data.isStaff && pendingCount > 0 ? `
+        <div class="card hidden" id="club-mod-panel" style="margin-bottom:22px">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <h3 style="margin:0">Moderator Tools</h3>
+            <button type="button" class="btn-icon" id="close-mod-panel-btn" title="Hide"><span class="material-icons-round">expand_less</span></button>
+          </div>
+          ${pendingRequestsHtml}
+        </div>
+      ` : '')}
 
       <div class="card">
-        <h3 style="margin-top:0">Members (${data.members.length})</h3>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+          <h3 style="margin:0">Members (${data.members.length})</h3>
+          ${data.isAdmin ? `<span style="font-size:0.8rem;color:var(--text-muted)">Admins can promote members to Moderator or Admin below</span>` : ''}
+        </div>
         <div class="members-grid">
-          ${data.members.map((m) => `
-            <div class="member-card" onclick="window.location.hash='#/profile/${esc(m.uidUsers)}'">
-              <img class="avatar" src="${esc(m.profilepic)}" alt="">
-              <div style="min-width:0">
-                <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.displayName)}</div>
-                <div style="font-size:0.78rem;color:var(--text-muted)">@${esc(m.uidUsers)}</div>
-                ${m.role === 'admin' ? `<span class="badge badge--admin" style="margin-top:4px">Club Admin</span>` : ''}
+          ${data.members.map((m) => {
+            const isSelf = Number(m.idUsers) === Number(data.currentUserId);
+            const canEditRole = data.isAdmin && !(isSelf && m.role === 'admin' && adminCount <= 1);
+            return `
+              <div class="member-card member-card--manage" onclick="window.location.hash='#/profile/${esc(m.uidUsers)}'">
+                <div class="member-card__info">
+                  <img class="avatar" src="${esc(m.profilepic)}" alt="">
+                  <div style="min-width:0">
+                    <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.displayName)}</div>
+                    <div style="font-size:0.78rem;color:var(--text-muted)">@${esc(m.uidUsers)}</div>
+                    ${roleBadgeHtml(m.role)}
+                  </div>
+                </div>
+                ${canEditRole ? `
+                  <select class="member-role-select" data-user-id="${m.idUsers}" data-name="${esc(m.displayName)}" onclick="event.stopPropagation()" aria-label="Role for ${esc(m.displayName)}">
+                    <option value="member" ${m.role === 'member' ? 'selected' : ''}>Member</option>
+                    <option value="moderator" ${m.role === 'moderator' ? 'selected' : ''}>Moderator</option>
+                    <option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Admin</option>
+                  </select>
+                ` : ''}
               </div>
-            </div>
-          `).join('')}
+            `;
+          }).join('')}
         </div>
       </div>
     `;
@@ -1550,7 +1592,29 @@
       } catch (err) { toast(err.message, true); }
     };
 
+    const bindJoinRequestButtons = () => {
+      $app.querySelectorAll('.req-decision-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          try {
+            await api('club_handle_request', {
+              method: 'POST',
+              body: { requestId: Number(btn.dataset.id), decision: btn.dataset.decision },
+            });
+            toast(btn.dataset.decision === 'approve' ? 'Member approved!' : 'Request rejected');
+            renderClubProfileView();
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+    };
+
     if (data.isAdmin) {
+      const adminPanel = document.getElementById('club-admin-panel');
+      const toggleBtn = document.getElementById('toggle-admin-settings-btn');
+      const closeBtn = document.getElementById('close-admin-settings-btn');
+      const togglePanel = () => adminPanel.classList.toggle('hidden');
+      toggleBtn.onclick = togglePanel;
+      closeBtn.onclick = () => adminPanel.classList.add('hidden');
+
       bindIconPicker('edit-club-icon', () => c.clubName);
       document.getElementById('copy-code-btn').onclick = () => {
         navigator.clipboard?.writeText(document.getElementById('club-invite-code').textContent);
@@ -1574,16 +1638,32 @@
           renderClubProfileView();
         } catch (err) { toast(err.message, true); }
       };
-      $app.querySelectorAll('.req-decision-btn').forEach((btn) => {
-        btn.onclick = async () => {
-          await api('club_handle_request', {
-            method: 'POST',
-            body: { requestId: Number(btn.dataset.id), decision: btn.dataset.decision },
-          });
-          toast(btn.dataset.decision === 'approve' ? 'Member approved!' : 'Request rejected');
-          renderClubProfileView();
+
+      $app.querySelectorAll('.member-role-select').forEach((sel) => {
+        sel.onchange = async (e) => {
+          e.stopPropagation();
+          const newRole = sel.value;
+          const memberName = sel.dataset.name;
+          try {
+            await api('club_update_member_role', {
+              method: 'POST',
+              body: { userId: Number(sel.dataset.userId), role: newRole },
+            });
+            toast(`Updated ${memberName} to ${newRole.charAt(0).toUpperCase() + newRole.slice(1)}`);
+            renderClubProfileView();
+          } catch (err) {
+            toast(err.message, true);
+            renderClubProfileView();
+          }
         };
       });
+
+      bindJoinRequestButtons();
+    } else if (data.isStaff && pendingCount > 0) {
+      const modPanel = document.getElementById('club-mod-panel');
+      document.getElementById('toggle-mod-requests-btn').onclick = () => modPanel.classList.toggle('hidden');
+      document.getElementById('close-mod-panel-btn').onclick = () => modPanel.classList.add('hidden');
+      bindJoinRequestButtons();
     }
   }
 
@@ -1625,8 +1705,8 @@
               <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:14px">${c.memberCount} ${Number(c.memberCount) === 1 ? 'member' : 'members'} &bull; Role: ${esc(c.role)}</div>
               <div style="display:flex;gap:8px">
                 ${Number(c.clubId) === activeId
-                  ? `<a href="#/stream" class="btn-gradient" style="padding:7px 14px;font-size:0.84rem">Open Club</a>`
-                  : `<button class="btn-gradient switch-club-btn" data-id="${c.clubId}" style="padding:7px 14px;font-size:0.84rem">Switch</button>`}
+        ? `<a href="#/stream" class="btn-gradient" style="padding:7px 14px;font-size:0.84rem">Open Club</a>`
+        : `<button class="btn-gradient switch-club-btn" data-id="${c.clubId}" style="padding:7px 14px;font-size:0.84rem">Switch</button>`}
               </div>
             </div>
           `).join('')}
@@ -1650,10 +1730,10 @@
               <p style="color:var(--text-muted);font-size:0.88rem;margin:0 0 12px">${esc(c.clubDescription || 'No description yet.')}</p>
               <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:14px">${c.memberCount} ${c.memberCount === 1 ? 'member' : 'members'}</div>
               ${!c.isPrivate
-                ? `<button class="btn-gradient join-public-btn" data-id="${c.clubId}" style="padding:7px 14px;font-size:0.84rem">Join Public Club</button>`
-                : (c.requestStatus === 'pending'
-                    ? `<span class="badge badge--private">Request Pending</span>`
-                    : `<button class="btn-secondary request-join-btn" data-id="${c.clubId}">Request to Join</button>`)}
+            ? `<button class="btn-gradient join-public-btn" data-id="${c.clubId}" style="padding:7px 14px;font-size:0.84rem">Join Public Club</button>`
+            : (c.requestStatus === 'pending'
+              ? `<span class="badge badge--private">Request Pending</span>`
+              : `<button class="btn-secondary request-join-btn" data-id="${c.clubId}">Request to Join</button>`)}
             </div>
           `).join('')}
         </div>
@@ -1762,6 +1842,39 @@
     const q = targetUid ? `profile_get&user=${encodeURIComponent(targetUid)}` : 'profile_get';
     const data = await api(q);
     const p = data.profile;
+    const links = p.links || { reading: {}, social: {}, websites: [] };
+
+    const READING_PLATFORMS = [
+      { key: 'goodreads', label: 'Goodreads', icon: 'menu_book', placeholder: 'https://www.goodreads.com/user/show/...' },
+      { key: 'ao3', label: 'AO3 (Archive of Our Own)', icon: 'auto_stories', placeholder: 'https://archiveofourown.org/users/...' },
+      { key: 'wattpad', label: 'Wattpad', icon: 'chrome_reader_mode', placeholder: 'https://www.wattpad.com/user/...' },
+      { key: 'webtoon', label: 'Webtoon', icon: 'collections_bookmark', placeholder: 'https://www.webtoons.com/...' },
+      { key: 'storygraph', label: 'The StoryGraph', icon: 'bar_chart', placeholder: 'https://app.thestorygraph.com/profile/...' },
+      { key: 'royalroad', label: 'Royal Road', icon: 'workspace_premium', placeholder: 'https://www.royalroad.com/profile/...' },
+    ];
+
+    const SOCIAL_PLATFORMS = [
+      { key: 'instagram', label: 'Instagram', icon: 'photo_camera', placeholder: 'https://instagram.com/...' },
+      { key: 'tiktok', label: 'TikTok', icon: 'music_note', placeholder: 'https://tiktok.com/@...' },
+      { key: 'twitter', label: 'X / Twitter', icon: 'alternate_email', placeholder: 'https://x.com/...' },
+      { key: 'bluesky', label: 'Bluesky', icon: 'cloud', placeholder: 'https://bsky.app/profile/...' },
+      { key: 'youtube', label: 'YouTube', icon: 'play_circle', placeholder: 'https://youtube.com/@...' },
+      { key: 'discord', label: 'Discord', icon: 'headset_mic', placeholder: 'username or https://discord.gg/...' },
+    ];
+
+    const activeReading = READING_PLATFORMS.filter((item) => links.reading && links.reading[item.key]);
+    const activeSocial = SOCIAL_PLATFORMS.filter((item) => links.social && links.social[item.key]);
+    const activeWebsites = (links.websites || []).filter((w) => w && w.url);
+    const hasAnyLinks = activeReading.length > 0 || activeSocial.length > 0 || activeWebsites.length > 0;
+    const favBooks = p.favoriteBooks || [];
+    const favAuthors = p.favoriteAuthors || [];
+
+    const renderSocialPill = (item, val) => {
+      if (item.key === 'discord' && !/^https?:\/\//i.test(val)) {
+        return `<button type="button" class="profile-link-pill profile-link-pill--social copy-discord-btn" data-handle="${esc(val)}"><span class="material-icons-round">${item.icon}</span>Discord: ${esc(val)}</button>`;
+      }
+      return `<a href="${esc(val)}" target="_blank" rel="noopener" class="profile-link-pill profile-link-pill--social"><span class="material-icons-round">${item.icon}</span>${esc(item.label)}</a>`;
+    };
 
     $app.innerHTML = `
       <div class="club-banner">
@@ -1771,14 +1884,109 @@
             <h2 class="page-title">${esc(p.displayName)}</h2>
             <div style="color:var(--text-muted);font-size:0.9rem">@${esc(p.uidUsers)}</div>
             ${p.about ? `<p style="margin:10px 0 0;max-width:560px">${esc(p.about)}</p>` : ''}
-            <div style="display:flex;gap:12px;margin-top:10px;flex-wrap:wrap">
-              ${p.website ? `<a href="${esc(p.website)}" target="_blank" rel="noopener" class="btn-secondary" style="padding:5px 12px;font-size:0.8rem">Website</a>` : ''}
-              ${p.goodreads ? `<a href="${esc(p.goodreads)}" target="_blank" rel="noopener" class="btn-secondary" style="padding:5px 12px;font-size:0.8rem">Goodreads</a>` : ''}
-            </div>
           </div>
         </div>
         ${data.isOwn ? `<button class="btn-gradient" id="edit-profile-btn">Edit Profile</button>` : ''}
       </div>
+
+      ${hasAnyLinks ? `
+        <div class="card profile-links-card">
+          ${activeReading.length > 0 ? `
+            <div>
+              <div class="profile-links-group__label">Reading Profiles</div>
+              <div class="profile-links-list">
+                ${activeReading.map((item) => `
+                  <a href="${esc(links.reading[item.key])}" target="_blank" rel="noopener" class="profile-link-pill">
+                    <span class="material-icons-round">${item.icon}</span>${esc(item.label)}
+                  </a>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${activeSocial.length > 0 ? `
+            <div>
+              <div class="profile-links-group__label">Social Profiles</div>
+              <div class="profile-links-list">
+                ${activeSocial.map((item) => renderSocialPill(item, links.social[item.key])).join('')}
+              </div>
+            </div>
+          ` : ''}
+
+          ${activeWebsites.length > 0 ? `
+            <div>
+              <div class="profile-links-group__label">Websites</div>
+              <div class="profile-links-list">
+                ${activeWebsites.map((w) => `
+                  <a href="${esc(w.url)}" target="_blank" rel="noopener" class="profile-link-pill profile-link-pill--web">
+                    <span class="material-icons-round">language</span>${esc(w.label)}
+                  </a>
+                `).join('')}
+              </div>
+            </div>
+          ` : ''}
+        </div>
+      ` : (data.isOwn ? `
+        <div class="card" style="margin-bottom:22px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div>
+            <strong>Add your reading &amp; social links</strong>
+            <div style="font-size:0.84rem;color:var(--text-muted)">Link your Goodreads, AO3, Wattpad, Webtoon, social profiles, or personal websites.</div>
+          </div>
+          <button class="btn-secondary" id="quick-add-links-btn">Add Links</button>
+        </div>
+      ` : '')}
+
+      <!-- Favorite Books Showcase -->
+      ${(favBooks.length > 0 || data.isOwn) ? `
+        <div class="card" style="margin-bottom:22px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+            <h3 style="margin:0;display:flex;align-items:center;gap:8px"><span class="material-icons-round" style="color:var(--accent-green)">favorite</span>Favorite Books (${favBooks.length})</h3>
+            ${data.isOwn ? `<button class="btn-secondary" id="add-fav-book-btn" style="padding:6px 14px;font-size:0.82rem"><span class="material-icons-round" style="font-size:16px">add</span>Feature a Book</button>` : ''}
+          </div>
+          ${favBooks.length === 0 ? `
+            <p style="color:var(--text-muted);margin:0;font-size:0.9rem">Showcase your all-time favorite reads! Click <strong>Feature a Book</strong> to search and add covers.</p>
+          ` : `
+            <div class="fav-books-grid">
+              ${favBooks.map((b) => `
+                <div class="fav-book-card">
+                  ${data.isOwn ? `<button type="button" class="fav-book-remove" data-id="${esc(b.id)}" title="Remove"><span class="material-icons-round" style="font-size:15px">close</span></button>` : ''}
+                  ${b.infoLink
+        ? `<a href="${esc(b.infoLink)}" target="_blank" rel="noopener"><img class="fav-book-card__cover" src="${esc(b.coverUrl || 'img/books.jpg')}" alt="${esc(b.title)}"></a>`
+        : `<img class="fav-book-card__cover" src="${esc(b.coverUrl || 'img/books.jpg')}" alt="${esc(b.title)}">`}
+                  <div class="fav-book-card__meta">
+                    <div class="fav-book-card__title">${esc(b.title)}</div>
+                    <div class="fav-book-card__author">${esc(b.author)}</div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      ` : ''}
+
+      <!-- Favorite Authors Showcase -->
+      ${(favAuthors.length > 0 || data.isOwn) ? `
+        <div class="card" style="margin-bottom:22px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+            <h3 style="margin:0;display:flex;align-items:center;gap:8px"><span class="material-icons-round" style="color:var(--accent-cyan)">history_edu</span>Favorite Authors (${favAuthors.length})</h3>
+            ${data.isOwn ? `<button class="btn-secondary" id="add-fav-author-btn" style="padding:6px 14px;font-size:0.82rem"><span class="material-icons-round" style="font-size:16px">add</span>Feature an Author</button>` : ''}
+          </div>
+          ${favAuthors.length === 0 ? `
+            <p style="color:var(--text-muted);margin:0;font-size:0.9rem">Highlight the authors you love most so club members can discover your tastes.</p>
+          ` : `
+            <div class="fav-authors-list">
+              ${favAuthors.map((a) => `
+                <div class="fav-author-pill">
+                  <span class="material-icons-round fav-author-pill__icon">edit_note</span>
+                  <strong>${esc(a.name)}</strong>
+                  ${a.note ? `<span class="fav-author-pill__note">${esc(a.note)}</span>` : ''}
+                  ${data.isOwn ? `<button type="button" class="fav-author-remove" data-id="${esc(a.id)}" title="Remove"><span class="material-icons-round" style="font-size:16px">close</span></button>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      ` : ''}
 
       <div class="cards-grid" style="margin-bottom:24px">
         <div class="card">
@@ -1789,7 +1997,7 @@
                 ${renderClubIcon(c, 'sm')}
                 <strong>${esc(c.clubName)}</strong>
               </div>
-              <span class="badge ${c.role === 'admin' ? 'badge--admin' : 'badge--public'}">${esc(c.role)}</span>
+              <span class="badge ${c.role === 'admin' ? 'badge--admin' : (c.role === 'moderator' ? 'badge--mod' : 'badge--public')}">${esc(c.role)}</span>
             </div>
           `).join('')}
         </div>
@@ -1805,8 +2013,24 @@
       </div>
     `;
 
+    $app.querySelectorAll('.copy-discord-btn').forEach((btn) => {
+      btn.onclick = () => {
+        navigator.clipboard?.writeText(btn.dataset.handle);
+        toast(`Copied Discord handle: ${btn.dataset.handle}`);
+      };
+    });
+
     if (data.isOwn) {
-      document.getElementById('edit-profile-btn').onclick = () => {
+      const openEditProfileModal = () => {
+        const existingWebsites = activeWebsites.length > 0 ? activeWebsites : [{ label: 'Website', url: '' }];
+        const websiteRowHtml = (w = { label: '', url: '' }) => `
+          <div class="website-input-row">
+            <input type="text" class="web-label-input" value="${esc(w.label)}" placeholder="Label (e.g. Blog, Portfolio)">
+            <input type="text" class="web-url-input" value="${esc(w.url)}" placeholder="https://example.com">
+            <button type="button" class="btn-icon remove-web-row-btn" title="Remove"><span class="material-icons-round">close</span></button>
+          </div>
+        `;
+
         openModal('Edit Profile', `
           <form id="edit-profile-form" class="form-stack">
             <div class="field">
@@ -1822,17 +2046,75 @@
             </div>
             <div class="field"><label>Profile Picture</label><input type="file" name="profilepic" accept="image/*"></div>
             <div class="field"><label>Short Bio</label><textarea name="about" rows="3">${esc(p.about)}</textarea></div>
-            <div class="field-row">
-              <div class="field"><label>Website</label><input type="url" name="website" value="${esc(p.website)}" placeholder="https://..."></div>
-              <div class="field"><label>Goodreads</label><input type="url" name="goodreads" value="${esc(p.goodreads)}" placeholder="https://goodreads.com/..."></div>
+
+            <div class="edit-section-divider">
+              <div class="edit-section-title"><span class="material-icons-round" style="font-size:18px;color:var(--accent-green)">auto_stories</span>Reading Site Profiles</div>
+              <div class="field-row">
+                ${READING_PLATFORMS.map((item) => `
+                  <div class="field">
+                    <label>${esc(item.label)}</label>
+                    <input type="text" name="link_${item.key}" value="${esc(links.reading?.[item.key] || '')}" placeholder="${esc(item.placeholder)}">
+                  </div>
+                `).join('')}
+              </div>
             </div>
+
+            <div class="edit-section-divider">
+              <div class="edit-section-title"><span class="material-icons-round" style="font-size:18px;color:var(--accent-cyan)">share</span>Social Profiles</div>
+              <div class="field-row">
+                ${SOCIAL_PLATFORMS.map((item) => `
+                  <div class="field">
+                    <label>${esc(item.label)}</label>
+                    <input type="text" name="link_${item.key}" value="${esc(links.social?.[item.key] || '')}" placeholder="${esc(item.placeholder)}">
+                  </div>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="edit-section-divider">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+                <div class="edit-section-title" style="margin:0"><span class="material-icons-round" style="font-size:18px;color:var(--text-muted)">language</span>Websites (up to 5)</div>
+                <button type="button" class="btn-secondary" id="add-website-row-btn" style="padding:4px 10px;font-size:0.78rem">+ Add Website</button>
+              </div>
+              <div id="websites-rows" class="form-stack" style="gap:8px">
+                ${existingWebsites.map((w) => websiteRowHtml(w)).join('')}
+              </div>
+            </div>
+
             <button type="submit" class="btn-gradient">Save Changes</button>
           </form>
         `, (close) => {
+          const rowsContainer = document.getElementById('websites-rows');
+          const bindRemoveButtons = () => {
+            rowsContainer.querySelectorAll('.remove-web-row-btn').forEach((btn) => {
+              btn.onclick = () => btn.closest('.website-input-row').remove();
+            });
+          };
+          bindRemoveButtons();
+
+          document.getElementById('add-website-row-btn').onclick = () => {
+            if (rowsContainer.querySelectorAll('.website-input-row').length >= 5) {
+              toast('You can add up to 5 website links.', true);
+              return;
+            }
+            rowsContainer.insertAdjacentHTML('beforeend', websiteRowHtml({ label: '', url: '' }));
+            bindRemoveButtons();
+          };
+
           document.getElementById('edit-profile-form').onsubmit = async (e) => {
             e.preventDefault();
+            const fd = new FormData(e.target);
+            const websitesPayload = [];
+            rowsContainer.querySelectorAll('.website-input-row').forEach((row) => {
+              const url = row.querySelector('.web-url-input').value.trim();
+              const label = row.querySelector('.web-label-input').value.trim();
+              if (url !== '') {
+                websitesPayload.push({ label: label || 'Website', url });
+              }
+            });
+            fd.set('websitesJson', JSON.stringify(websitesPayload));
             try {
-              const res = await api('profile_update', { method: 'POST', body: new FormData(e.target), isFormData: true });
+              const res = await api('profile_update', { method: 'POST', body: fd, isFormData: true });
               applyBootstrap(res);
               close();
               toast('Profile updated!');
@@ -1841,6 +2123,174 @@
           };
         });
       };
+
+      document.getElementById('edit-profile-btn').onclick = openEditProfileModal;
+      const quickBtn = document.getElementById('quick-add-links-btn');
+      if (quickBtn) quickBtn.onclick = openEditProfileModal;
+
+      // Favorite Books handlers
+      $app.querySelectorAll('.fav-book-remove').forEach((btn) => {
+        btn.onclick = async () => {
+          try {
+            await api('profile_remove_fav_book', { method: 'POST', body: { id: btn.dataset.id } });
+            toast('Removed from favorite books');
+            renderProfileView();
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+
+      const addFavBookBtn = document.getElementById('add-fav-book-btn');
+      if (addFavBookBtn) {
+        addFavBookBtn.onclick = () => {
+          openModal('Feature a Favorite Book', `
+            <div class="book-search-box" style="margin-bottom:14px">
+              <label style="font-size:0.83rem;font-weight:600;color:var(--text-muted)">Search for a book (auto-fills cover art &amp; author)</label>
+              <div class="book-search-row">
+                <input type="text" id="fav-book-search-input" placeholder="e.g. The Name of the Wind, Pride and Prejudice...">
+                <button type="button" class="btn-gradient" id="fav-book-search-btn" style="padding:8px 16px;font-size:0.86rem">Search</button>
+              </div>
+              <div id="fav-book-search-status" style="font-size:0.8rem;color:var(--text-muted)"></div>
+              <div id="fav-book-search-results" class="book-search-results hidden"></div>
+            </div>
+            <form id="fav-book-form" class="form-stack">
+              <input type="hidden" name="coverUrl" id="fav-book-cover-url" value="">
+              <input type="hidden" name="infoLink" id="fav-book-info-link" value="">
+              <div class="field"><label>Book Title</label><input type="text" name="title" id="fav-book-title" required></div>
+              <div class="field"><label>Author</label><input type="text" name="author" id="fav-book-author" required></div>
+              <div class="field">
+                <label>Cover Art</label>
+                <div class="book-cover-preview-row">
+                  <img id="fav-book-cover-preview" src="img/books.jpg" alt="">
+                  <div>
+                    <label class="btn-secondary" style="cursor:pointer;padding:6px 12px;font-size:0.82rem">
+                      <span class="material-icons-round" style="font-size:16px">upload</span>Upload Cover
+                      <input type="file" name="coverFile" id="fav-book-cover-file" accept="image/*" class="hidden">
+                    </label>
+                    <div style="font-size:0.78rem;color:var(--text-muted);margin-top:4px">Search above or upload a custom cover image.</div>
+                  </div>
+                </div>
+              </div>
+              <button type="submit" class="btn-gradient">Add to Profile</button>
+            </form>
+          `, (close) => {
+            const sInput = document.getElementById('fav-book-search-input');
+            const sBtn = document.getElementById('fav-book-search-btn');
+            const sStatus = document.getElementById('fav-book-search-status');
+            const sResults = document.getElementById('fav-book-search-results');
+            const cUrl = document.getElementById('fav-book-cover-url');
+            const cLink = document.getElementById('fav-book-info-link');
+            const cPrev = document.getElementById('fav-book-cover-preview');
+            const cFile = document.getElementById('fav-book-cover-file');
+            const tIn = document.getElementById('fav-book-title');
+            const aIn = document.getElementById('fav-book-author');
+            let cache = [];
+            let timer = null;
+
+            const runSearch = async () => {
+              const q = sInput.value.trim();
+              if (q.length < 2) return;
+              sStatus.textContent = 'Searching books...';
+              sResults.classList.add('hidden');
+              try {
+                const res = await api(`book_search&q=${encodeURIComponent(q)}`);
+                cache = res.results || [];
+                if (cache.length === 0) {
+                  sStatus.textContent = 'No matches found. You can enter the title & author manually.';
+                  return;
+                }
+                sStatus.textContent = `Found ${cache.length} results — click one to fill:`;
+                sResults.innerHTML = cache.map((item, idx) => `
+                  <button type="button" class="book-search-item" data-idx="${idx}">
+                    <img src="${esc(item.coverUrl || 'img/books.jpg')}" alt="">
+                    <div style="min-width:0;flex:1">
+                      <div style="font-weight:700;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.title)}</div>
+                      <div style="font-size:0.8rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.author)}${item.year ? ` (${esc(item.year)})` : ''}</div>
+                    </div>
+                  </button>
+                `).join('');
+                sResults.classList.remove('hidden');
+                sResults.querySelectorAll('.book-search-item').forEach((btn) => {
+                  btn.onclick = () => {
+                    const picked = cache[Number(btn.dataset.idx)];
+                    if (!picked) return;
+                    tIn.value = picked.title;
+                    aIn.value = picked.author;
+                    cLink.value = picked.infoLink || '';
+                    cFile.value = '';
+                    cUrl.value = picked.coverUrl || '';
+                    cPrev.src = picked.coverUrl || 'img/books.jpg';
+                    sResults.classList.add('hidden');
+                    sStatus.textContent = `Selected "${picked.title}"`;
+                  };
+                });
+              } catch (_) {
+                sStatus.textContent = 'Search failed. You can enter the book details manually.';
+              }
+            };
+
+            sBtn.onclick = runSearch;
+            sInput.addEventListener('keydown', (e) => {
+              if (e.key === 'Enter') { e.preventDefault(); clearTimeout(timer); runSearch(); }
+            });
+            sInput.addEventListener('input', () => {
+              clearTimeout(timer);
+              if (sInput.value.trim().length >= 3) timer = setTimeout(runSearch, 450);
+            });
+            cFile.onchange = (e) => {
+              const f = e.target.files[0];
+              if (f) { cUrl.value = ''; cPrev.src = URL.createObjectURL(f); }
+            };
+
+            document.getElementById('fav-book-form').onsubmit = async (e) => {
+              e.preventDefault();
+              try {
+                await api('profile_add_fav_book', { method: 'POST', body: new FormData(e.target), isFormData: true });
+                close();
+                toast('Added to your favorite books!');
+                renderProfileView();
+              } catch (err) { toast(err.message, true); }
+            };
+          });
+        };
+      }
+
+      // Favorite Authors handlers
+      $app.querySelectorAll('.fav-author-remove').forEach((btn) => {
+        btn.onclick = async () => {
+          try {
+            await api('profile_remove_fav_author', { method: 'POST', body: { id: btn.dataset.id } });
+            toast('Removed from favorite authors');
+            renderProfileView();
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+
+      const addFavAuthorBtn = document.getElementById('add-fav-author-btn');
+      if (addFavAuthorBtn) {
+        addFavAuthorBtn.onclick = () => {
+          openModal('Feature a Favorite Author', `
+            <form id="fav-author-form" class="form-stack">
+              <div class="field"><label>Author Name</label><input type="text" name="name" placeholder="e.g. Brandon Sanderson, Agatha Christie" maxlength="100" required></div>
+              <div class="field"><label>Genre or Favorite Series (optional)</label><input type="text" name="note" placeholder="e.g. Fantasy, Cosmere, Mystery" maxlength="60"></div>
+              <button type="submit" class="btn-gradient">Add Author</button>
+            </form>
+          `, (close) => {
+            document.getElementById('fav-author-form').onsubmit = async (e) => {
+              e.preventDefault();
+              const fd = new FormData(e.target);
+              try {
+                await api('profile_add_fav_author', {
+                  method: 'POST',
+                  body: { name: fd.get('name'), note: fd.get('note') },
+                });
+                close();
+                toast('Added to your favorite authors!');
+                renderProfileView();
+              } catch (err) { toast(err.message, true); }
+            };
+          });
+        };
+      }
     }
   }
 

@@ -59,6 +59,69 @@ function sanitizeClubIconValue(?string $val): string {
     return '';
 }
 
+function normalizeHttpUrl(string $raw): string {
+    $v = trim($raw);
+    if ($v === '') {
+        return '';
+    }
+    if (!preg_match('#^[a-zA-Z][a-zA-Z0-9+\-.]*://#', $v)) {
+        $v = 'https://' . $v;
+    }
+    if (!filter_var($v, FILTER_VALIDATE_URL)) {
+        return '';
+    }
+    $scheme = strtolower((string) parse_url($v, PHP_URL_SCHEME));
+    return in_array($scheme, ['http', 'https'], true) ? $v : '';
+}
+
+function parseProfileLinks(array $profile): array {
+    $decoded = !empty($profile['profileLinks']) ? json_decode((string) $profile['profileLinks'], true) : [];
+    if (!is_array($decoded)) {
+        $decoded = [];
+    }
+
+    $reading = [
+        'goodreads'  => (string) ($decoded['reading']['goodreads'] ?? ($profile['goodreads'] ?? '')),
+        'ao3'        => (string) ($decoded['reading']['ao3'] ?? ''),
+        'wattpad'    => (string) ($decoded['reading']['wattpad'] ?? ''),
+        'webtoon'    => (string) ($decoded['reading']['webtoon'] ?? ''),
+        'storygraph' => (string) ($decoded['reading']['storygraph'] ?? ''),
+        'royalroad'  => (string) ($decoded['reading']['royalroad'] ?? ''),
+    ];
+
+    $social = [
+        'instagram' => (string) ($decoded['social']['instagram'] ?? ''),
+        'tiktok'    => (string) ($decoded['social']['tiktok'] ?? ''),
+        'twitter'   => (string) ($decoded['social']['twitter'] ?? ''),
+        'bluesky'   => (string) ($decoded['social']['bluesky'] ?? ''),
+        'youtube'   => (string) ($decoded['social']['youtube'] ?? ''),
+        'discord'   => (string) ($decoded['social']['discord'] ?? ''),
+    ];
+
+    $websites = [];
+    if (!empty($decoded['websites']) && is_array($decoded['websites'])) {
+        foreach ($decoded['websites'] as $w) {
+            if (is_array($w) && !empty($w['url'])) {
+                $websites[] = [
+                    'label' => trim((string) ($w['label'] ?? 'Website')) ?: 'Website',
+                    'url'   => (string) $w['url'],
+                ];
+            }
+        }
+    } elseif (!empty($profile['website'])) {
+        $websites[] = [
+            'label' => 'Website',
+            'url'   => (string) $profile['website'],
+        ];
+    }
+
+    return [
+        'reading'  => $reading,
+        'social'   => $social,
+        'websites' => $websites,
+    ];
+}
+
 function fetchExternalJson(string $url): ?array {
     if (function_exists('curl_init')) {
         $ch = curl_init($url);
@@ -573,7 +636,7 @@ try {
                 jsonResponse(['ok' => false, 'error' => 'Request not found.'], 404);
             }
             $clubId = (int) $req['clubId'];
-            if (!isClubAdmin($conn, $user['idUsers'], $clubId)) {
+            if (!isClubStaff($conn, $user['idUsers'], $clubId)) {
                 jsonResponse(['ok' => false, 'error' => 'Not authorized.'], 403);
             }
             if ($decision === 'approve') {
@@ -616,23 +679,25 @@ try {
             $club = requireActiveClub($conn, $user);
             $clubId = (int) $club['clubId'];
             $isAdmin = isClubAdmin($conn, $user['idUsers'], $clubId);
+            $isStaff = isClubStaff($conn, $user['idUsers'], $clubId);
 
             $memStmt = $conn->prepare("
                 SELECT u.idUsers, u.uidUsers, u.firstName, u.lastName, u.displayPreference, u.profilepic, u.lastLogin, cm.role, cm.joinedAt
                 FROM users u
                 INNER JOIN clubMembers cm ON u.idUsers = cm.userId
                 WHERE cm.clubId = ? AND u.active = 1
-                ORDER BY (cm.role = 'admin') DESC, u.uidUsers ASC
+                ORDER BY CASE cm.role WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END, u.uidUsers ASC
             ");
             $memStmt->execute([$clubId]);
             $members = array_map(function ($m) {
+                $m['idUsers'] = (int) $m['idUsers'];
                 $m['displayName'] = formatDisplayName($m);
                 $m['profilepic'] = normalizeAvatar($m['profilepic']);
                 return $m;
             }, $memStmt->fetchAll(PDO::FETCH_ASSOC));
 
             $pendingRequests = [];
-            if ($isAdmin) {
+            if ($isStaff) {
                 $reqStmt = $conn->prepare("
                     SELECT r.requestId, r.createdAt, u.uidUsers, u.firstName, u.lastName, u.displayPreference, u.profilepic
                     FROM clubJoinRequests r
@@ -661,6 +726,8 @@ try {
                 'ok' => true,
                 'club' => $clubData,
                 'isAdmin' => $isAdmin,
+                'isStaff' => $isStaff,
+                'currentUserId' => $user['idUsers'],
                 'members' => $members,
                 'pendingRequests' => $pendingRequests,
                 'stats' => [
@@ -670,6 +737,42 @@ try {
                     'discussions' => $threadCount,
                 ],
             ]);
+        }
+
+        case 'club_update_member_role': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            if (!isClubAdmin($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins can change member roles.'], 403);
+            }
+            $body = getJsonBody();
+            $targetUserId = (int) ($body['userId'] ?? 0);
+            $newRole = trim((string) ($body['role'] ?? ''));
+
+            if (!in_array($newRole, ['member', 'moderator', 'admin'], true)) {
+                jsonResponse(['ok' => false, 'error' => 'Invalid role selected.'], 400);
+            }
+
+            $memStmt = $conn->prepare("SELECT role FROM clubMembers WHERE clubId = ? AND userId = ?");
+            $memStmt->execute([$clubId, $targetUserId]);
+            $currentRole = $memStmt->fetchColumn();
+            if ($currentRole === false) {
+                jsonResponse(['ok' => false, 'error' => 'Member not found in this club.'], 404);
+            }
+
+            if ($currentRole === 'admin' && $newRole !== 'admin') {
+                $adminCountStmt = $conn->prepare("SELECT COUNT(*) FROM clubMembers WHERE clubId = ? AND role = 'admin'");
+                $adminCountStmt->execute([$clubId]);
+                if ((int) $adminCountStmt->fetchColumn() <= 1) {
+                    jsonResponse(['ok' => false, 'error' => 'A club must have at least one admin. Promote another admin first.'], 400);
+                }
+            }
+
+            $conn->prepare("UPDATE clubMembers SET role = ? WHERE clubId = ? AND userId = ?")
+                ->execute([$newRole, $clubId, $targetUserId]);
+
+            jsonResponse(['ok' => true, 'role' => $newRole]);
         }
 
         case 'club_update': {
@@ -802,18 +905,18 @@ try {
         case 'post_create': {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
-            $text = trim($_POST['postText'] ?? '');
-            $imgUrl = handleImageUpload('postImage') ?? '';
+            $body = getJsonBody();
+            $text = trim($body['postText'] ?? '');
 
-            if ($text === '' && $imgUrl === '') {
-                jsonResponse(['ok' => false, 'error' => 'Write a message or attach an image to post.'], 400);
+            if ($text === '') {
+                jsonResponse(['ok' => false, 'error' => 'Please write a message to post.'], 400);
             }
 
             $ins = $conn->prepare("
                 INSERT INTO posts (clubId, uidUsers, postText, postImg, yTVideo, likeNumPost)
-                VALUES (?, ?, ?, ?, '', 0)
+                VALUES (?, ?, ?, '', '', 0)
             ");
-            $ins->execute([(int) $club['clubId'], $user['uidUsers'], $text, $imgUrl]);
+            $ins->execute([(int) $club['clubId'], $user['uidUsers'], $text]);
             jsonResponse(['ok' => true, 'postId' => (int) $conn->lastInsertId()]);
         }
 
@@ -906,7 +1009,7 @@ try {
             $club = requireActiveClub($conn, $user);
             finalizeExpiredPolls($conn, $club);
             $clubId = (int) $club['clubId'];
-            $isAdmin = isClubAdmin($conn, $user['idUsers'], $clubId);
+            $isAdmin = isClubStaff($conn, $user['idUsers'], $clubId);
 
             $stmt = $conn->prepare("
                 SELECT b.*,
@@ -1175,7 +1278,7 @@ try {
             if (!$bk || (int) $bk['readingStatus'] !== 3) {
                 jsonResponse(['ok' => false, 'error' => 'Suggestion not found.'], 404);
             }
-            if ($bk['chosenBy'] !== $user['uidUsers'] && !isClubAdmin($conn, $user['idUsers'], $clubId)) {
+            if ($bk['chosenBy'] !== $user['uidUsers'] && !isClubStaff($conn, $user['idUsers'], $clubId)) {
                 jsonResponse(['ok' => false, 'error' => 'Not authorized to remove this suggestion.'], 403);
             }
 
@@ -1308,8 +1411,8 @@ try {
             if ($creatorId === false) {
                 jsonResponse(['ok' => false, 'error' => 'Open vote not found.'], 404);
             }
-            if ((int) $creatorId !== $user['idUsers'] && !isClubAdmin($conn, $user['idUsers'], $clubId)) {
-                jsonResponse(['ok' => false, 'error' => 'Only the vote creator or a club admin can end the vote early.'], 403);
+            if ((int) $creatorId !== $user['idUsers'] && !isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only the vote creator, a moderator, or a club admin can end the vote early.'], 403);
             }
 
             $winner = closePollAndSelectWinner($conn, $club, $pollId);
@@ -1320,8 +1423,8 @@ try {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
             $clubId = (int) $club['clubId'];
-            if (!isClubAdmin($conn, $user['idUsers'], $clubId)) {
-                jsonResponse(['ok' => false, 'error' => 'Only club admins can start a new book.'], 403);
+            if (!isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins or moderators can start a new book.'], 403);
             }
             $body = getJsonBody();
             $bookId = (int) ($body['bookId'] ?? 0);
@@ -1504,7 +1607,7 @@ try {
             $thread['threadId'] = (int) $thread['threadId'];
             $thread['authorName'] = formatDisplayName($thread);
             $thread['authorAvatar'] = normalizeAvatar($thread['profilepic']);
-            $thread['canDelete'] = ((int) $thread['userId'] === $user['idUsers'] || isClubAdmin($conn, $user['idUsers'], (int) $club['clubId']));
+            $thread['canDelete'] = ((int) $thread['userId'] === $user['idUsers'] || isClubStaff($conn, $user['idUsers'], (int) $club['clubId']));
 
             $repStmt = $conn->prepare("
                 SELECT r.*, u.firstName, u.lastName, u.displayPreference, u.profilepic
@@ -1568,7 +1671,7 @@ try {
             if (!$ownerId) {
                 jsonResponse(['ok' => false, 'error' => 'Thread not found.'], 404);
             }
-            if ((int) $ownerId !== $user['idUsers'] && !isClubAdmin($conn, $user['idUsers'], (int) $club['clubId'])) {
+            if ((int) $ownerId !== $user['idUsers'] && !isClubStaff($conn, $user['idUsers'], (int) $club['clubId'])) {
                 jsonResponse(['ok' => false, 'error' => 'Not authorized.'], 403);
             }
             $conn->prepare("DELETE FROM discussionReplies WHERE threadId = ?")->execute([$threadId]);
@@ -1582,7 +1685,7 @@ try {
             $targetUid = trim($_GET['user'] ?? $user['uidUsers']);
             $stmt = $conn->prepare("
                 SELECT idUsers, uidUsers, firstName, lastName, displayPreference, emailUsers, altEmail,
-                       profilepic, about, program, website, goodreads, coverPhotoURL, lastLogin
+                       profilepic, about, program, website, goodreads, profileLinks, favoriteBooks, favoriteAuthors, coverPhotoURL, lastLogin
                 FROM users
                 WHERE uidUsers = ?
             ");
@@ -1593,6 +1696,12 @@ try {
             }
             $profile['profilepic'] = normalizeAvatar($profile['profilepic']);
             $profile['displayName'] = formatDisplayName($profile);
+            $profile['links'] = parseProfileLinks($profile);
+            $favBooks = !empty($profile['favoriteBooks']) ? json_decode((string) $profile['favoriteBooks'], true) : [];
+            $favAuthors = !empty($profile['favoriteAuthors']) ? json_decode((string) $profile['favoriteAuthors'], true) : [];
+            $profile['favoriteBooks'] = is_array($favBooks) ? $favBooks : [];
+            $profile['favoriteAuthors'] = is_array($favAuthors) ? $favAuthors : [];
+            unset($profile['profileLinks']);
             $isOwn = ((int) $profile['idUsers'] === $user['idUsers']);
             if (!$isOwn) {
                 unset($profile['emailUsers'], $profile['altEmail']);
@@ -1612,24 +1721,187 @@ try {
             ]);
         }
 
+        case 'profile_add_fav_book': {
+            $user = requireAuth($conn);
+            $body = getJsonBody();
+            $title = trim((string) ($body['title'] ?? ''));
+            $author = trim((string) ($body['author'] ?? ''));
+            $infoLink = normalizeHttpUrl((string) ($body['infoLink'] ?? ''));
+            $remoteCover = normalizeHttpUrl((string) ($body['coverUrl'] ?? ''));
+            $coverUrl = handleImageUpload('coverFile') ?? ($remoteCover !== '' ? $remoteCover : 'img/books.jpg');
+
+            if ($title === '' || $author === '') {
+                jsonResponse(['ok' => false, 'error' => 'Book title and author are required.'], 400);
+            }
+
+            $stmt = $conn->prepare("SELECT favoriteBooks FROM users WHERE idUsers = ?");
+            $stmt->execute([$user['idUsers']]);
+            $existing = json_decode((string) ($stmt->fetchColumn() ?: '[]'), true);
+            if (!is_array($existing)) {
+                $existing = [];
+            }
+            if (count($existing) >= 12) {
+                jsonResponse(['ok' => false, 'error' => 'You can feature up to 12 favorite books.'], 400);
+            }
+
+            $existing[] = [
+                'id'       => bin2hex(random_bytes(6)),
+                'title'    => substr($title, 0, 140),
+                'author'   => substr($author, 0, 120),
+                'coverUrl' => $coverUrl,
+                'infoLink' => $infoLink,
+            ];
+
+            $conn->prepare("UPDATE users SET favoriteBooks = ? WHERE idUsers = ?")
+                ->execute([json_encode(array_values($existing)), $user['idUsers']]);
+
+            jsonResponse(['ok' => true, 'favoriteBooks' => array_values($existing)]);
+        }
+
+        case 'profile_remove_fav_book': {
+            $user = requireAuth($conn);
+            $body = getJsonBody();
+            $id = trim((string) ($body['id'] ?? ''));
+
+            $stmt = $conn->prepare("SELECT favoriteBooks FROM users WHERE idUsers = ?");
+            $stmt->execute([$user['idUsers']]);
+            $existing = json_decode((string) ($stmt->fetchColumn() ?: '[]'), true);
+            if (!is_array($existing)) {
+                $existing = [];
+            }
+            $filtered = array_values(array_filter($existing, fn($b) => is_array($b) && ($b['id'] ?? '') !== $id));
+
+            $conn->prepare("UPDATE users SET favoriteBooks = ? WHERE idUsers = ?")
+                ->execute([json_encode($filtered), $user['idUsers']]);
+
+            jsonResponse(['ok' => true, 'favoriteBooks' => $filtered]);
+        }
+
+        case 'profile_add_fav_author': {
+            $user = requireAuth($conn);
+            $body = getJsonBody();
+            $name = trim((string) ($body['name'] ?? ''));
+            $note = trim((string) ($body['note'] ?? ''));
+
+            if ($name === '') {
+                jsonResponse(['ok' => false, 'error' => 'Author name is required.'], 400);
+            }
+
+            $stmt = $conn->prepare("SELECT favoriteAuthors FROM users WHERE idUsers = ?");
+            $stmt->execute([$user['idUsers']]);
+            $existing = json_decode((string) ($stmt->fetchColumn() ?: '[]'), true);
+            if (!is_array($existing)) {
+                $existing = [];
+            }
+            if (count($existing) >= 15) {
+                jsonResponse(['ok' => false, 'error' => 'You can feature up to 15 favorite authors.'], 400);
+            }
+            foreach ($existing as $a) {
+                if (is_array($a) && strcasecmp((string) ($a['name'] ?? ''), $name) === 0) {
+                    jsonResponse(['ok' => false, 'error' => 'That author is already in your favorites.'], 409);
+                }
+            }
+
+            $existing[] = [
+                'id'   => bin2hex(random_bytes(6)),
+                'name' => substr($name, 0, 100),
+                'note' => substr($note, 0, 60),
+            ];
+
+            $conn->prepare("UPDATE users SET favoriteAuthors = ? WHERE idUsers = ?")
+                ->execute([json_encode(array_values($existing)), $user['idUsers']]);
+
+            jsonResponse(['ok' => true, 'favoriteAuthors' => array_values($existing)]);
+        }
+
+        case 'profile_remove_fav_author': {
+            $user = requireAuth($conn);
+            $body = getJsonBody();
+            $id = trim((string) ($body['id'] ?? ''));
+
+            $stmt = $conn->prepare("SELECT favoriteAuthors FROM users WHERE idUsers = ?");
+            $stmt->execute([$user['idUsers']]);
+            $existing = json_decode((string) ($stmt->fetchColumn() ?: '[]'), true);
+            if (!is_array($existing)) {
+                $existing = [];
+            }
+            $filtered = array_values(array_filter($existing, fn($a) => is_array($a) && ($a['id'] ?? '') !== $id));
+
+            $conn->prepare("UPDATE users SET favoriteAuthors = ? WHERE idUsers = ?")
+                ->execute([json_encode($filtered), $user['idUsers']]);
+
+            jsonResponse(['ok' => true, 'favoriteAuthors' => $filtered]);
+        }
+
         case 'profile_update': {
             $user = requireAuth($conn);
             $displayPref = ($_POST['displayPreference'] ?? $user['displayPreference']) === 'name' ? 'name' : 'username';
             $firstName = trim($_POST['firstName'] ?? $user['firstName']);
             $lastName = trim($_POST['lastName'] ?? $user['lastName']);
             $about = trim($_POST['about'] ?? '');
-            $website = trim($_POST['website'] ?? '');
-            $goodreads = trim($_POST['goodreads'] ?? '');
             $altEmail = trim($_POST['altEmail'] ?? '');
+
+            $readingLinks = [
+                'goodreads'  => normalizeHttpUrl((string) ($_POST['link_goodreads'] ?? ($_POST['goodreads'] ?? ''))),
+                'ao3'        => normalizeHttpUrl((string) ($_POST['link_ao3'] ?? '')),
+                'wattpad'    => normalizeHttpUrl((string) ($_POST['link_wattpad'] ?? '')),
+                'webtoon'    => normalizeHttpUrl((string) ($_POST['link_webtoon'] ?? '')),
+                'storygraph' => normalizeHttpUrl((string) ($_POST['link_storygraph'] ?? '')),
+                'royalroad'  => normalizeHttpUrl((string) ($_POST['link_royalroad'] ?? '')),
+            ];
+
+            $rawDiscord = trim((string) ($_POST['link_discord'] ?? ''));
+            $discordVal = preg_match('#^(https?://|discord\.)#i', $rawDiscord)
+                ? normalizeHttpUrl($rawDiscord)
+                : substr($rawDiscord, 0, 80);
+
+            $socialLinks = [
+                'instagram' => normalizeHttpUrl((string) ($_POST['link_instagram'] ?? '')),
+                'tiktok'    => normalizeHttpUrl((string) ($_POST['link_tiktok'] ?? '')),
+                'twitter'   => normalizeHttpUrl((string) ($_POST['link_twitter'] ?? '')),
+                'bluesky'   => normalizeHttpUrl((string) ($_POST['link_bluesky'] ?? '')),
+                'youtube'   => normalizeHttpUrl((string) ($_POST['link_youtube'] ?? '')),
+                'discord'   => $discordVal,
+            ];
+
+            $websites = [];
+            if (isset($_POST['websitesJson'])) {
+                $decodedSites = json_decode((string) $_POST['websitesJson'], true);
+                if (is_array($decodedSites)) {
+                    foreach (array_slice($decodedSites, 0, 5) as $item) {
+                        if (!is_array($item)) continue;
+                        $u = normalizeHttpUrl((string) ($item['url'] ?? ''));
+                        if ($u === '') continue;
+                        $lbl = trim((string) ($item['label'] ?? ''));
+                        $websites[] = [
+                            'label' => $lbl !== '' ? substr($lbl, 0, 40) : 'Website',
+                            'url'   => $u,
+                        ];
+                    }
+                }
+            } elseif (!empty($_POST['website'])) {
+                $u = normalizeHttpUrl((string) $_POST['website']);
+                if ($u !== '') {
+                    $websites[] = ['label' => 'Website', 'url' => $u];
+                }
+            }
+
+            $website = $websites[0]['url'] ?? '';
+            $goodreads = $readingLinks['goodreads'];
+            $linksJson = json_encode([
+                'reading'  => $readingLinks,
+                'social'   => $socialLinks,
+                'websites' => $websites,
+            ]);
 
             $uploadedPic = handleImageUpload('profilepic');
             $profilePic = $uploadedPic ?? $user['profilepic'];
 
             $conn->prepare("
                 UPDATE users
-                SET displayPreference = ?, firstName = ?, lastName = ?, about = ?, website = ?, goodreads = ?, altEmail = ?, profilepic = ?, onboardingComplete = 1
+                SET displayPreference = ?, firstName = ?, lastName = ?, about = ?, website = ?, goodreads = ?, profileLinks = ?, altEmail = ?, profilepic = ?, onboardingComplete = 1
                 WHERE idUsers = ?
-            ")->execute([$displayPref, $firstName, $lastName, $about, $website, $goodreads, $altEmail, $profilePic, $user['idUsers']]);
+            ")->execute([$displayPref, $firstName, $lastName, $about, $website, $goodreads, $linksJson, $altEmail, $profilePic, $user['idUsers']]);
 
             $_SESSION['firstName'] = $firstName;
             $_SESSION['lastName'] = $lastName;
