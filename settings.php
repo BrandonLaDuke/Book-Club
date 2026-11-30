@@ -42,17 +42,11 @@
       <span class="setting__title">Spineless Bound Email List</span>
       <p class="setting__description">Recieve email communications from Spinelessbound.</p>
       <?php $sql = "SELECT notiEmail FROM users WHERE uidUsers = ?";
-      $stmt = mysqli_stmt_init($conn);
-
-      if (!mysqli_stmt_prepare($stmt, $sql)) {
-        header("Location: settings.php?error=sqlerror");
-        exit();
-      } else {
-        mysqli_stmt_bind_param($stmt, "s", $username);
-        mysqli_stmt_execute($stmt);
-        $result = mysqli_stmt_get_result($stmt);
-        if ($row = mysqli_fetch_assoc($result)) {
-          if ($row['notiEmail'] === 0) { ?>
+      try {
+        $stmt = $conn->prepare($sql);
+        $stmt->execute([$username]);
+        if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+          if ($row['notiEmail'] == 0) { ?>
             <form class="sa-SBEL setting__action" action="includes/settings-action.inc.php" method="post">
               <input type="hidden" name="username" value="<?php echo $_SESSION['userUid'] ?>">
               <button class="switch" type="submit" name="turn-on-SBEL"><span class="material-icons switch" style="color:#525252;">toggle_off</span></button>
@@ -64,6 +58,9 @@
             </form>
    <?php  }
         }
+      } catch (PDOException $e) {
+        header("Location: settings.php?error=sqlerror");
+        exit();
       }  ?>
     </div>
     <!-- <h2>My Account</h2>

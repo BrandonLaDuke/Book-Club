@@ -1,17 +1,14 @@
 <?php
 $sqlUp = "SELECT * FROM books WHERE readingStatus = 2 ORDER BY bookId ASC;";
-$resultUp = mysqli_query($conn, $sqlUp);
-$resultCheckUp = mysqli_num_rows($resultUp);
-if ($rowUp = mysqli_fetch_assoc($resultUp)) { ?>
+$stmtUp = $conn->query($sqlUp);
+if ($rowUp = $stmtUp->fetch(PDO::FETCH_ASSOC)) { ?>
   <?php
   $profilesql1 = "SELECT *
   FROM users
-  WHERE uidUsers = \"$rowUp[chosenBy]\"";
-  $profileresult1 = mysqli_query($conn, $profilesql1);
-  $profileResultCheck1 = mysqli_num_rows($profileresult1);
-  if ($profileResultCheck1 > 0) {
-    $ProfileRow1 = mysqli_fetch_assoc($profileresult1);
-  }
+  WHERE uidUsers = ?";
+  $profilestmt1 = $conn->prepare($profilesql1);
+  $profilestmt1->execute([$rowUp['chosenBy']]);
+  $ProfileRow1 = $profilestmt1->fetch(PDO::FETCH_ASSOC);
   ?>
   <h4>Reading Next</h4>
 <div class="currenty-reading">

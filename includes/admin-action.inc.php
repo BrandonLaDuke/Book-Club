@@ -24,11 +24,11 @@ if (isset($_POST['bookworm-message'])) {
 
   require 'dbh.inc.php';
   $sql = "SELECT emailUsers FROM users WHERE active = 1 AND notiEmail = 1";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmt = $conn->query($sql);
+  $rows = $stmt->fetchAll(PDO::FETCH_ASSOC);
   $match = false;
-  if ($resultCheck > 0) {
-    while ($row = mysqli_fetch_assoc($result)) {
+  if (count($rows) > 0) {
+    foreach ($rows as $row) {
       $msg = $_POST['body'];
       $to = $row['emailUsers'];
       $subject = $_POST['subject'];
@@ -57,15 +57,15 @@ if (isset($_POST['bookworm-message'])) {
   $admin = $_POST['admin'];
 
   $sql = "UPDATE users
-  SET active = '$active', admin = '$admin'
-  WHERE uidUsers = '$username'";
-  $stmt = mysqli_stmt_init($conn);
-  if (!mysqli_stmt_prepare($stmt, $sql)) {
+  SET active = ?, admin = ?
+  WHERE uidUsers = ?";
+  try {
+    $stmt = $conn->prepare($sql);
+    $stmt->execute([$active, $admin, $username]);
+    header("Location: ../adminpanel.php?success=userupdated");
+  } catch (PDOException $e) {
     header("Location: ../adminpanel.php?error=sqlerror");
     exit();
-  } else {
-    mysqli_stmt_execute($stmt);
-    header("Location: ../adminpanel.php?success=userupdated");
   }
 
 } else if (isset($_POST['editbook'])) {
@@ -73,21 +73,21 @@ if (isset($_POST['bookworm-message'])) {
   require 'dbh.inc.php';
 
   $bookId = $_POST['bookId'];
-  $title = $conn -> real_escape_string($_POST['bookTitleE']);
-  $author = $conn -> real_escape_string($_POST['bookAuthorE']);
-  $description = $conn -> real_escape_string($_POST['bookDescriptionE']);
-  $storeLink = $conn -> real_escape_string($_POST['bookStoreLinkE']);
+  $title = $_POST['bookTitleE'];
+  $author = $_POST['bookAuthorE'];
+  $description = $_POST['bookDescriptionE'];
+  $storeLink = $_POST['bookStoreLinkE'];
 
   $sql = "UPDATE books
-  SET bookTitle = '$title', bookAuthor = '$author', bookDescription = '$description', whereToBuy = '$storeLink'
-  WHERE bookId = '$bookId'";
-  $stmt = mysqli_stmt_init($conn);
-  if (!mysqli_stmt_prepare($stmt, $sql)) {
+  SET bookTitle = ?, bookAuthor = ?, bookDescription = ?, whereToBuy = ?
+  WHERE bookId = ?";
+  try {
+    $stmt = $conn->prepare($sql);
+    $stmt->execute([$title, $author, $description, $storeLink, $bookId]);
+    header("Location: ../adminpanel.php?success=bookupdated");
+  } catch (PDOException $e) {
     header("Location: ../adminpanel.php?error=sqlerror");
     exit();
-  } else {
-    mysqli_stmt_execute($stmt);
-    header("Location: ../adminpanel.php?success=bookupdated");
   }
 
 } else if (isset($_POST['editusername'])) {
@@ -124,28 +124,28 @@ if (isset($_POST['bookworm-message'])) {
     if ($username === $confirmUsername) {
 
       //Delete user from Users
-      $sql = "DELETE FROM users WHERE uidUsers = '$username'";
-      $result = mysqli_query($conn, $sql);
+      $stmt = $conn->prepare("DELETE FROM users WHERE uidUsers = ?");
+      $stmt->execute([$username]);
 
       //Delete user from userProfileLayout
-      $sql1 = "DELETE FROM userProfileLayout WHERE uidUsers = '$username'";
-      $result1 = mysqli_query($conn, $sql1);
+      $stmt1 = $conn->prepare("DELETE FROM userProfileLayout WHERE uidUsers = ?");
+      $stmt1->execute([$username]);
 
       //Delete user posts
-      $sql2 = "DELETE FROM posts WHERE uidUsers = '$username'";
-      $result2 = mysqli_query($conn, $sql2);
+      $stmt2 = $conn->prepare("DELETE FROM posts WHERE uidUsers = ?");
+      $stmt2->execute([$username]);
 
       //Delete user postComments
-      $sql3 = "DELETE FROM postComments WHERE uidUsers = '$username'";
-      $result3 = mysqli_query($conn, $sql3);
+      $stmt3 = $conn->prepare("DELETE FROM postComments WHERE uidUsers = ?");
+      $stmt3->execute([$username]);
 
       //Delete user booksComments
-      $sql4 = "DELETE FROM booksComments WHERE uidUsers = '$username'";
-      $result4 = mysqli_query($conn, $sql4);
+      $stmt4 = $conn->prepare("DELETE FROM booksComments WHERE uidUsers = ?");
+      $stmt4->execute([$username]);
 
       //Delete postLikes
-      $sql5 = "DELETE FROM postLikes WHERE userId = '$username'";
-      $result5 = mysqli_query($conn, $sql5);
+      $stmt5 = $conn->prepare("DELETE FROM postLikes WHERE userId = ?");
+      $stmt5->execute([$username]);
 
       header("Location: ../adminpanel.php?success=userdeleted&username=$username");
 
@@ -160,158 +160,126 @@ if (isset($_POST['bookworm-message'])) {
   require 'dbh.inc.php';
 
   $sql = "SELECT policy FROM announcements;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmtCheck = $conn->query($sql);
+  $rows = $stmtCheck->fetchAll(PDO::FETCH_ASSOC);
   $match = false;
-  if ($resultCheck > 0) {
-  while ($row = mysqli_fetch_assoc($result)) {
+  if (count($rows) > 0) {
+  foreach ($rows as $row) {
 
     $match = true;
     $idAnnouncement = 1;
-    $policy = $conn -> real_escape_string($_POST['policyText']);
+    $policy = $_POST['policyText'];
 
-
-    $sql2 = "SELECT policy FROM announcements WHERE idAnnouncement=1";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql2)) {
+    try {
+      $sql3 = "UPDATE announcements
+      SET policy = ?
+      WHERE idAnnouncement = ?";
+      $stmt2 = $conn->prepare($sql3);
+      $stmt2->execute([$policy, $idAnnouncement]);
+      header("Location: ../adminpanel.php?success=updatedpolicy");
+    } catch (PDOException $e) {
       header("Location: ../adminpanel.php?error=sqlerror");
       exit();
-    } else {
-        $sql3 = "UPDATE announcements
-        SET policy = '$policy'
-        WHERE idAnnouncement = $idAnnouncement";
-        $stmt2 = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmt2, $sql3)) {
-          header("Location: ../adminpanel.php?error=sqlerror");
-          exit();
-        } else {
-          mysqli_stmt_execute($stmt2);
-          header("Location: ../adminpanel.php?success=updatedpolicy");
-        }
-      }
+    }
     }
 
   }
-  mysqli_stmt_close($stmt);
-  mysqli_close($conn);
+  $stmt2 = null;
+  $conn = null;
 
 } else if (isset($_POST['saveAbout'])) {
 
   require 'dbh.inc.php';
 
   $sql = "SELECT about FROM announcements;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmtCheck = $conn->query($sql);
+  $rows = $stmtCheck->fetchAll(PDO::FETCH_ASSOC);
   $match = false;
-  if ($resultCheck > 0) {
-  while ($row = mysqli_fetch_assoc($result)) {
+  if (count($rows) > 0) {
+  foreach ($rows as $row) {
 
     $match = true;
     $idAnnouncement = 1;
-    $about = $conn -> real_escape_string($_POST['aboutText']);
+    $about = $_POST['aboutText'];
 
-
-    $sql2 = "SELECT about FROM announcements WHERE idAnnouncement=1";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql2)) {
+    try {
+      $sql3 = "UPDATE announcements
+      SET about = ?
+      WHERE idAnnouncement = ?";
+      $stmt2 = $conn->prepare($sql3);
+      $stmt2->execute([$about, $idAnnouncement]);
+      header("Location: ../adminpanel.php?success=updatedabout");
+    } catch (PDOException $e) {
       header("Location: ../adminpanel.php?error=sqlerror");
       exit();
-    } else {
-        $sql3 = "UPDATE announcements
-        SET about = '$about'
-        WHERE idAnnouncement = $idAnnouncement";
-        $stmt2 = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmt2, $sql3)) {
-          header("Location: ../adminpanel.php?error=sqlerror");
-          exit();
-        } else {
-          mysqli_stmt_execute($stmt2);
-          header("Location: ../adminpanel.php?success=updatedabout");
-        }
-      }
+    }
     }
 
   }
-  mysqli_stmt_close($stmt);
-  mysqli_close($conn);
+  $stmt2 = null;
+  $conn = null;
 } else if (isset($_POST['saveFAQ'])) {
 
   require 'dbh.inc.php';
 
   $sql = "SELECT faq FROM announcements;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmtCheck = $conn->query($sql);
+  $rows = $stmtCheck->fetchAll(PDO::FETCH_ASSOC);
   $match = false;
-  if ($resultCheck > 0) {
-  while ($row = mysqli_fetch_assoc($result)) {
+  if (count($rows) > 0) {
+  foreach ($rows as $row) {
 
     $match = true;
     $idAnnouncement = 1;
-    $faq = $conn -> real_escape_string($_POST['faqText']);
+    $faq = $_POST['faqText'];
 
-
-    $sql2 = "SELECT faq FROM announcements WHERE idAnnouncement=1";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql2)) {
+    try {
+      $sql3 = "UPDATE announcements
+      SET faq = ?
+      WHERE idAnnouncement = ?";
+      $stmt2 = $conn->prepare($sql3);
+      $stmt2->execute([$faq, $idAnnouncement]);
+      header("Location: ../adminpanel.php?success=updatedfaq");
+    } catch (PDOException $e) {
       header("Location: ../adminpanel.php?error=sqlerror");
       exit();
-    } else {
-        $sql3 = "UPDATE announcements
-        SET faq = '$faq'
-        WHERE idAnnouncement = $idAnnouncement";
-        $stmt2 = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmt2, $sql3)) {
-          header("Location: ../adminpanel.php?error=sqlerror");
-          exit();
-        } else {
-          mysqli_stmt_execute($stmt2);
-          header("Location: ../adminpanel.php?success=updatedfaq");
-        }
-      }
+    }
     }
 
   }
-  mysqli_stmt_close($stmt);
-  mysqli_close($conn);
+  $stmt2 = null;
+  $conn = null;
 } else if (isset($_POST['saveLegal'])) {
 
   require 'dbh.inc.php';
 
   $sql = "SELECT legal FROM announcements;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmtCheck = $conn->query($sql);
+  $rows = $stmtCheck->fetchAll(PDO::FETCH_ASSOC);
   $match = false;
-  if ($resultCheck > 0) {
-  while ($row = mysqli_fetch_assoc($result)) {
+  if (count($rows) > 0) {
+  foreach ($rows as $row) {
 
     $match = true;
     $idAnnouncement = 1;
-    $legal = $conn -> real_escape_string($_POST['legalText']);
+    $legal = $_POST['legalText'];
 
-
-    $sql2 = "SELECT legal FROM announcements WHERE idAnnouncement=1";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql2)) {
+    try {
+      $sql3 = "UPDATE announcements
+      SET legal = ?
+      WHERE idAnnouncement = ?";
+      $stmt2 = $conn->prepare($sql3);
+      $stmt2->execute([$legal, $idAnnouncement]);
+      header("Location: ../adminpanel.php?success=updatedlegal");
+    } catch (PDOException $e) {
       header("Location: ../adminpanel.php?error=sqlerror");
       exit();
-    } else {
-        $sql3 = "UPDATE announcements
-        SET legal = '$legal'
-        WHERE idAnnouncement = $idAnnouncement";
-        $stmt2 = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmt2, $sql3)) {
-          header("Location: ../adminpanel.php?error=sqlerror");
-          exit();
-        } else {
-          mysqli_stmt_execute($stmt2);
-          header("Location: ../adminpanel.php?success=updatedlegal");
-        }
-      }
+    }
     }
 
   }
-  mysqli_stmt_close($stmt);
-  mysqli_close($conn);
+  $stmt2 = null;
+  $conn = null;
 
 } else {
   header("Location: ../index.php");

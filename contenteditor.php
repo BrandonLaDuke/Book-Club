@@ -13,9 +13,8 @@ if (isset($_SESSION['userId']) && $_SESSION['admin']) {
   if ($_GET['edit'] == "policy") {
 
     $policy = "SELECT policy FROM announcements;";
-    $result = mysqli_query($conn, $policy);
-    $resultCheck = mysqli_num_rows($result);
-    while ($about = mysqli_fetch_assoc($result)) {
+    $stmt = $conn->query($policy);
+    while ($about = $stmt->fetch(PDO::FETCH_ASSOC)) {
     ?>
 
     <div class="sb-container">
@@ -32,9 +31,8 @@ if (isset($_SESSION['userId']) && $_SESSION['admin']) {
     }
   } elseif ($_GET['edit'] == "aboutIntro") {
     $policy = "SELECT about FROM announcements;";
-    $result = mysqli_query($conn, $policy);
-    $resultCheck = mysqli_num_rows($result);
-    while ($about = mysqli_fetch_assoc($result)) {
+    $stmt = $conn->query($policy);
+    while ($about = $stmt->fetch(PDO::FETCH_ASSOC)) {
     ?>
 
     <div class="sb-container">
@@ -51,9 +49,8 @@ if (isset($_SESSION['userId']) && $_SESSION['admin']) {
     }
   } elseif ($_GET['edit'] == "faq") {
     $policy = "SELECT faq FROM announcements;";
-    $result = mysqli_query($conn, $policy);
-    $resultCheck = mysqli_num_rows($result);
-    while ($about = mysqli_fetch_assoc($result)) {
+    $stmt = $conn->query($policy);
+    while ($about = $stmt->fetch(PDO::FETCH_ASSOC)) {
     ?>
 
     <div class="sb-container">
@@ -70,9 +67,8 @@ if (isset($_SESSION['userId']) && $_SESSION['admin']) {
     }
   } elseif ($_GET['edit'] == "legal") {
     $policy = "SELECT legal FROM announcements;";
-    $result = mysqli_query($conn, $policy);
-    $resultCheck = mysqli_num_rows($result);
-    while ($about = mysqli_fetch_assoc($result)) {
+    $stmt = $conn->query($policy);
+    while ($about = $stmt->fetch(PDO::FETCH_ASSOC)) {
     ?>
 
     <div class="sb-container">

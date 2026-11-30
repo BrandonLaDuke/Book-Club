@@ -5,11 +5,11 @@ if (isset($_POST['change-profile-pic-submit'])) {
   require 'dbh.inc.php';
 
   $sql = "SELECT * FROM users;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmt = $conn->query($sql);
+  $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
   $match = false;
-  if ($resultCheck > 0) {
-  while ($row = mysqli_fetch_assoc($result)) {
+  if (count($users) > 0) {
+  foreach ($users as $row) {
     if ($row['uidUsers'] == $_POST['username']) {
       $match = true;
       $idU = $row['idUsers'];
@@ -35,16 +35,15 @@ if (isset($_POST['change-profile-pic-submit'])) {
             $profilepicUrl = 'https://www.spinelessbound.com/uploads/'.$fileNameNew;
             // $profilepicUrl = 'http://localhost/sullivan/Book-Club/uploads/'.$fileNameNew;
             $sql3 = "UPDATE users
-            SET profilepic = '$profilepicUrl'
-            WHERE idUsers = $idU";
-            $stmt2 = mysqli_stmt_init($conn);
-            mysqli_stmt_execute($stmt2);
-            if (!mysqli_stmt_prepare($stmt2, $sql3)) {
-              header("Location: ../editprofile.php?user=$username&error=sqlerror&$sql3");
-              exit();
-            } else {
-              mysqli_stmt_execute($stmt2);
+            SET profilepic = ?
+            WHERE idUsers = ?";
+            try {
+              $stmt2 = $conn->prepare($sql3);
+              $stmt2->execute([$profilepicUrl, $idU]);
               header("Location: ../profile.php?user=$username&success=update");
+            } catch (PDOException $e) {
+              header("Location: ../editprofile.php?user=$username&error=sqlerror");
+              exit();
             }
           } else {
             header("Location: ../editprofile.php?user=$username&error=filetobig");
@@ -63,18 +62,18 @@ if (isset($_POST['change-profile-pic-submit'])) {
     }
     }
   }
-  mysqli_stmt_close($stmt2);
-  mysqli_close($conn);
+  $stmt2 = null;
+  $conn = null;
 
 } else if (isset($_POST['change-cover-photo'])) {
   require 'dbh.inc.php';
 
   $sql = "SELECT * FROM users;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmt = $conn->query($sql);
+  $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
   $match = false;
-  if ($resultCheck > 0) {
-  while ($row = mysqli_fetch_assoc($result)) {
+  if (count($users) > 0) {
+  foreach ($users as $row) {
     if ($row['uidUsers'] == $_POST['username']) {
       $match = true;
       $idU = $row['idUsers'];
@@ -100,16 +99,15 @@ if (isset($_POST['change-profile-pic-submit'])) {
             $coverpicUrl = 'https://www.spinelessbound.com/uploads/'.$fileNameNew;
             // $profilepicUrl = 'http://localhost/sullivan/Book-Club/uploads/'.$fileNameNew;
             $sql3 = "UPDATE users
-            SET coverPhotoURL = '$coverpicUrl'
-            WHERE idUsers = $idU";
-            $stmt2 = mysqli_stmt_init($conn);
-            mysqli_stmt_execute($stmt2);
-            if (!mysqli_stmt_prepare($stmt2, $sql3)) {
-              header("Location: ../editprofile.php?user=$username&error=sqlerror&$sql3");
-              exit();
-            } else {
-              mysqli_stmt_execute($stmt2);
+            SET coverPhotoURL = ?
+            WHERE idUsers = ?";
+            try {
+              $stmt2 = $conn->prepare($sql3);
+              $stmt2->execute([$coverpicUrl, $idU]);
               header("Location: ../profile.php?user=$username&success=update");
+              exit();
+            } catch (PDOException $e) {
+              header("Location: ../editprofile.php?user=$username&error=sqlerror");
               exit();
             }
           } else {
@@ -129,17 +127,17 @@ if (isset($_POST['change-profile-pic-submit'])) {
     }
     }
   }
-  mysqli_stmt_close($stmt2);
-  mysqli_close($conn);
+  $stmt2 = null;
+  $conn = null;
 } else if (isset($_POST['change-cover-position'])) {
   require 'dbh.inc.php';
 
   $sql = "SELECT * FROM users;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmt = $conn->query($sql);
+  $users = $stmt->fetchAll(PDO::FETCH_ASSOC);
   $match = false;
-  if ($resultCheck > 0) {
-  while ($row = mysqli_fetch_assoc($result)) {
+  if (count($users) > 0) {
+  foreach ($users as $row) {
     if ($row['uidUsers'] == $_POST['username']) {
       $match = true;
       $idU = $row['idUsers'];
@@ -150,16 +148,15 @@ if (isset($_POST['change-profile-pic-submit'])) {
 
 
       $sql3 = "UPDATE users
-      SET coverPhotoPosition = '$coverPhotoPosition'
-      WHERE idUsers = $idU";
-      $stmt2 = mysqli_stmt_init($conn);
-      mysqli_stmt_execute($stmt2);
-      if (!mysqli_stmt_prepare($stmt2, $sql3)) {
-        header("Location: ../editprofile.php?user=$username&error=sqlerror&$sql3");
-        exit();
-      } else {
-        mysqli_stmt_execute($stmt2);
+      SET coverPhotoPosition = ?
+      WHERE idUsers = ?";
+      try {
+        $stmt2 = $conn->prepare($sql3);
+        $stmt2->execute([$coverPhotoPosition, $idU]);
         header("Location: ../profile.php?user=$username&success=update&coverreposition");
+        exit();
+      } catch (PDOException $e) {
+        header("Location: ../editprofile.php?user=$username&error=sqlerror");
         exit();
       }
 
@@ -169,8 +166,8 @@ if (isset($_POST['change-profile-pic-submit'])) {
     }
     }
   }
-  mysqli_stmt_close($stmt2);
-  mysqli_close($conn);
+  $stmt2 = null;
+  $conn = null;
 } else {
   header("Location: ../index.php");
   exit();

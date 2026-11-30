@@ -4,8 +4,8 @@ error_reporting(E_ALL);
 require 'dbh.inc.php';
 
 // Getting data from user table
-$result = mysqli_query($conn, "SELECT uidUsers, endpoint FROM users WHERE uidUsers ='bladuk8617'");
-// $notis = mysqli_query($conn, "SELECT * FROM notifications WHERE notiStatus = 2");
+$stmt = $conn->query("SELECT uidUsers, endpoint FROM users WHERE uidUsers ='bladuk8617'");
+// $notis = $conn->query("SELECT * FROM notifications WHERE notiStatus = 2");
 // notiStatus 0 = Read
 // notiStatus 1 = Unread Push sent
 // notiStatus 2 = New notification push not sent
@@ -13,8 +13,8 @@ $result = mysqli_query($conn, "SELECT uidUsers, endpoint FROM users WHERE uidUse
 // Storing in array
 $data = array();
 // $noti = array();
-while ($row = mysqli_fetch_assoc($result)) {
-  // $noti = mysqli_fetch_assoc($resultNotis);
+while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
+  // $noti = $resultNotis->fetch(PDO::FETCH_ASSOC);
 
   $data[] = $row;
   // $notis[] = $noti;

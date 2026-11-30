@@ -5,78 +5,62 @@ if (isset($_POST['createannouncement'])) {
   require 'dbh.inc.php';
 
   $sql = "SELECT announcement FROM announcements;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmtCheck = $conn->query($sql);
+  $rows = $stmtCheck->fetchAll(PDO::FETCH_ASSOC);
   $match = false;
-  if ($resultCheck > 0) {
-  while ($row = mysqli_fetch_assoc($result)) {
+  if (count($rows) > 0) {
+  foreach ($rows as $row) {
 
     $match = true;
     $idAnnouncement = 1;
-    $announcement = $conn -> real_escape_string($_POST['announcement']);
+    $announcement = $_POST['announcement'];
 
-
-    $sql2 = "SELECT announcement FROM announcements WHERE idAnnouncement=1";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql2)) {
+    try {
+      $sql3 = "UPDATE announcements
+      SET announcement = ?
+      WHERE idAnnouncement = ?";
+      $stmt2 = $conn->prepare($sql3);
+      $stmt2->execute([$announcement, $idAnnouncement]);
+      header("Location: ../adminpanel.php?success=updatedannouncement");
+    } catch (PDOException $e) {
       header("Location: ../adminpanel.php?error=sqlerror");
       exit();
-    } else {
-        $sql3 = "UPDATE announcements
-        SET announcement = '$announcement'
-        WHERE idAnnouncement = $idAnnouncement";
-        $stmt2 = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmt2, $sql3)) {
-          header("Location: ../adminpanel.php?error=sqlerror");
-          exit();
-        } else {
-          mysqli_stmt_execute($stmt2);
-          header("Location: ../adminpanel.php?success=updatedannouncement");
-        }
-      }
+    }
     }
 
   }
-  mysqli_stmt_close($stmt);
-  mysqli_close($conn);
+  $stmt2 = null;
+  $conn = null;
 } else if (isset($_POST['deleteannouncement'])) {
   require 'dbh.inc.php';
 
   $sql = "SELECT * FROM announcements;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmtCheck = $conn->query($sql);
+  $rows = $stmtCheck->fetchAll(PDO::FETCH_ASSOC);
   $match = false;
-  if ($resultCheck > 0) {
-  while ($row = mysqli_fetch_assoc($result)) {
+  if (count($rows) > 0) {
+  foreach ($rows as $row) {
 
     $match = true;
     $idAnnouncement = 1;
     $announcement = "";
 
-
-    $sql2 = "SELECT announcement FROM announcements WHERE idAnnouncement=1";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql2)) {
+    try {
+      $sql3 = "UPDATE announcements
+      SET announcement = ?
+      WHERE idAnnouncement = ?";
+      $stmt2 = $conn->prepare($sql3);
+      $stmt2->execute([$announcement, $idAnnouncement]);
+      header("Location: ../adminpanel.php?success=updatedannouncement");
+    } catch (PDOException $e) {
       header("Location: ../adminpanel.php?error=sqlerror");
       exit();
-    } else {
-        $sql3 = "UPDATE announcements
-        SET announcement = '$announcement'
-        WHERE idAnnouncement = $idAnnouncement";
-        $stmt2 = mysqli_stmt_init($conn);
-        if (!mysqli_stmt_prepare($stmt2, $sql3)) {
-          header("Location: ../adminpanel.php?error=sqlerror");
-          exit();
-        } else {
-          mysqli_stmt_execute($stmt2);
-          header("Location: ../adminpanel.php?success=updatedannouncement");
-        }
-      }
+    }
     }
 
   }
-  mysqli_stmt_close($stmt);
-  mysqli_close($conn);
+  $stmt2 = null;
+  $conn = null;
 
 } else if (isset($_POST['upcomming-book-submit'])){
   require 'dbh.inc.php';
@@ -91,21 +75,19 @@ if (isset($_POST['createannouncement'])) {
     exit();
   } else {
     $sql = "INSERT INTO upcommingBooks (bookTitle, bookAuthor, bookUrl) VALUES (?, ?, ?)";
-    $stmt = mysqli_stmt_init($conn);
-    if (!mysqli_stmt_prepare($stmt, $sql)) {
+    try {
+      $stmt = $conn->prepare($sql);
+      $stmt->execute([$booktitle, $author, $bookURL]);
+      header("Location: ../adminpanel.php?add_book=success");
+    } catch (PDOException $e) {
       header("Location: ../adminpanel.php?error=sqlerror");
       exit();
-    } else {
-
-      mysqli_stmt_bind_param($stmt, "sss", $booktitle, $author, $bookURL);
-      mysqli_stmt_execute($stmt);
-      header("Location: ../adminpanel.php?add_book=success");
-      }
+    }
     }
 
 
-mysqli_stmt_close($stmt);
-mysqli_close($conn);
+$stmt = null;
+$conn = null;
 } else {
   header("Location: ../index.php");
   exit();

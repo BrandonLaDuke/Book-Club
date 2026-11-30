@@ -43,11 +43,11 @@
     <!-- Select a book to start -->
     <?php
       $getQueueOfBooks = "SELECT * FROM books WHERE readingStatus = 2";
-      $queueResults = mysqli_query($conn, $getQueueOfBooks);
-      $queueResultCheck = mysqli_num_rows($queueResults);
+      $queueStmt = $conn->query($getQueueOfBooks);
+      $queueBooks = $queueStmt->fetchAll(PDO::FETCH_ASSOC);
       $queueMatch = false;
-      if ($queueResultCheck > 0) {
-      while ($queueBook = mysqli_fetch_assoc($queueResults)) { ?>
+      if (count($queueBooks) > 0) {
+      foreach ($queueBooks as $queueBook) { ?>
         <div class="book">
           <a href="book.php?bookid=<?php echo $queueBook['bookId']; ?>">
             <img src="<?php echo $queueBook['coverArtURL']; ?>" />
@@ -57,12 +57,10 @@
             <?php
             $profilesql = "SELECT *
             FROM users
-            WHERE uidUsers = \"$queueBook[chosenBy]\"";
-            $profileresult = mysqli_query($conn, $profilesql);
-            $profileResultCheck = mysqli_num_rows($profileresult);
-            if ($profileResultCheck > 0) {
-              $ProfileRow = mysqli_fetch_assoc($profileresult);
-            }
+            WHERE uidUsers = ?";
+            $profilestmt = $conn->prepare($profilesql);
+            $profilestmt->execute([$queueBook['chosenBy']]);
+            $ProfileRow = $profilestmt->fetch(PDO::FETCH_ASSOC);
             ?>
             <?php if ($ProfileRow['firstName'] != "" || $ProfileRow['lastName'] != "") {
               echo "<p>Suggested by " . $ProfileRow['firstName'] . " " . $ProfileRow['lastName'] . "</p>";
@@ -95,14 +93,14 @@
         FROM books
         WHERE readingStatus = 0
         ORDER BY bookId DESC;";
-        $result = mysqli_query($conn, $sql);
-        $resultCheck = mysqli_num_rows($result); ?>
+        $stmt = $conn->query($sql);
+        $books = $stmt->fetchAll(PDO::FETCH_ASSOC); ?>
 
         <div class="book-grid">
           <?php
-          if ($resultCheck > 0) { ?>
+          if (count($books) > 0) { ?>
 
-      <?php   while ($row = mysqli_fetch_assoc($result)) { ?>
+      <?php   foreach ($books as $row) { ?>
               <div class="book">
                 <a href="book.php?bookid=<?php echo $row['bookId']; ?>">
                   <img src="<?php echo $row['coverArtURL']; ?>" />
@@ -111,12 +109,10 @@
                   <?php
                   $profilesql = "SELECT *
                   FROM users
-                  WHERE uidUsers = \"$row[chosenBy]\"";
-                  $profileresult = mysqli_query($conn, $profilesql);
-                  $profileResultCheck = mysqli_num_rows($profileresult);
-                  if ($profileResultCheck > 0) {
-                    $ProfileRow = mysqli_fetch_assoc($profileresult);
-                  }
+                  WHERE uidUsers = ?";
+                  $profilestmt = $conn->prepare($profilesql);
+                  $profilestmt->execute([$row['chosenBy']]);
+                  $ProfileRow = $profilestmt->fetch(PDO::FETCH_ASSOC);
                   ?>
                   <?php if ($ProfileRow['firstName'] != "" || $ProfileRow['lastName'] != "") {
                     echo "<p>Suggested by " . $ProfileRow['firstName'] . " " . $ProfileRow['lastName'] . "</p>";

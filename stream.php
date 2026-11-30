@@ -37,22 +37,20 @@
   <?php $sql = "SELECT *
   FROM posts
   ORDER BY postId DESC;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result); ?>
+  $stmt = $conn->query($sql);
+  $posts = $stmt->fetchAll(PDO::FETCH_ASSOC); ?>
   <div class="stream">
     <?php
-    if ($resultCheck > 0) {
-      while ($row = mysqli_fetch_assoc($result)) { ?>
+    if (count($posts) > 0) {
+      foreach ($posts as $row) { ?>
 
         <?php
         $profilesql = "SELECT *
         FROM users
-        WHERE uidUsers = \"$row[uidUsers]\"";
-        $profileresult = mysqli_query($conn, $profilesql);
-        $profileResultCheck = mysqli_num_rows($profileresult);
-        if ($profileResultCheck > 0) {
-          $ProfileRow = mysqli_fetch_assoc($profileresult);
-        }
+        WHERE uidUsers = ?";
+        $profilestmt = $conn->prepare($profilesql);
+        $profilestmt->execute([$row['uidUsers']]);
+        $ProfileRow = $profilestmt->fetch(PDO::FETCH_ASSOC);
         $postID = $row['postId'];
         ?>
 
@@ -112,9 +110,11 @@
    <?php
    $likesql = "SELECT *
    FROM postsLikes
-   WHERE postId = \"$row[postId]\"";
-   $likeresult = mysqli_query($conn, $likesql);
-   $numberLiked = mysqli_num_rows($likeresult);
+   WHERE postId = ?";
+   $likestmt = $conn->prepare($likesql);
+   $likestmt->execute([$row['postId']]);
+   $likes = $likestmt->fetchAll(PDO::FETCH_ASSOC);
+   $numberLiked = count($likes);
    ?>
           <div class="post__buttons">
             <form class="like-btn-form" action="includes/postaction.inc.php" method="post">
@@ -125,10 +125,10 @@
               <?php
               $sqlGetPostLikes = "SELECT *
               FROM postsLikes
-              WHERE postId = \"$row[postId]\" AND userId = \"$_SESSION[userId]\"";
-              $getPostLikedResult = mysqli_query($conn, $sqlGetPostLikes);
-              $numberLikedMe = mysqli_num_rows($getPostLikedResult);
-              if ($numberLikedMe > 0) { ?>
+              WHERE postId = ? AND userId = ?";
+              $getPostLikedStmt = $conn->prepare($sqlGetPostLikes);
+              $getPostLikedStmt->execute([$row['postId'], $_SESSION['userId']]);
+              if ($getPostLikedStmt->fetch(PDO::FETCH_ASSOC)) { ?>
                 <div><button type="submit" name="unlike"><span class="material-icons">thumb_up</span> Liked</button></div>
       <?php   } else { ?>
               <div><button type="submit" name="like"><span class="material-icons-outlined">thumb_up</span> Like</button></div>
@@ -153,15 +153,14 @@
             <span class="title">People who liked this post</span>
 
     <?php if ($numberLiked > 0) {
-              while ($rowNumberLiked = mysqli_fetch_assoc($likeresult)) {
+              foreach ($likes as $rowNumberLiked) {
 
                 $usersql = "SELECT *
                 FROM users
-                WHERE idUsers = \"$rowNumberLiked[userId]\"";
-                $userresult = mysqli_query($conn, $usersql);
-                $userResultCheck = mysqli_num_rows($userresult);
-                if ($userResultCheck > 0) {
-                  $userRow = mysqli_fetch_assoc($userresult);
+                WHERE idUsers = ?";
+                $userstmt = $conn->prepare($usersql);
+                $userstmt->execute([$rowNumberLiked['userId']]);
+                if ($userRow = $userstmt->fetch(PDO::FETCH_ASSOC)) {
                 ?>
                 <div class="user">
                   <img src="<?php echo $userRow['profilepic'] ?>" width="50px" height="50px" alt="">
@@ -188,10 +187,12 @@
             <?php
             $sqlCommentsList = "SELECT *
             FROM postComments
-            WHERE postId = \"$row[postId]\"
+            WHERE postId = ?
             ORDER BY commentId DESC";
-            $resultCommentsList = mysqli_query($conn, $sqlCommentsList);
-            $resultCheckCommentsList = mysqli_num_rows($resultCommentsList); ?>
+            $stmtCommentsList = $conn->prepare($sqlCommentsList);
+            $stmtCommentsList->execute([$row['postId']]);
+            $commentsList = $stmtCommentsList->fetchAll(PDO::FETCH_ASSOC);
+            $resultCheckCommentsList = count($commentsList); ?>
             <div class="postComments">
 
               <?php
@@ -200,35 +201,19 @@
                 <span class="comment-title"><?php if ($resultCheckCommentsList > 1) { echo $resultCheckCommentsList; } ?> Comments</span>
                 <?php
                 $i = 0;
-                while ($i < 3 && $rowCommentsList = mysqli_fetch_assoc($resultCommentsList)) {
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+                foreach ($commentsList as $rowCommentsList) {
+                  if ($i >= 3) {
+                    break;
+                  }
 
                   $commentCount = $resultCheckCommentsList;
 
                   $profileCsql = "SELECT *
                   FROM users
-                  WHERE uidUsers = \"$rowCommentsList[uidUsers]\"";
-                  $profileresultC = mysqli_query($conn, $profileCsql);
-                  $profileResultCheckC = mysqli_num_rows($profileresultC);
-                  if ($profileResultCheck > 0) {
-                    $ProfileRowC = mysqli_fetch_assoc($profileresultC);
-                  }
+                  WHERE uidUsers = ?";
+                  $profilestmtC = $conn->prepare($profileCsql);
+                  $profilestmtC->execute([$rowCommentsList['uidUsers']]);
+                  $ProfileRowC = $profilestmtC->fetch(PDO::FETCH_ASSOC);
                   ?>
 
 

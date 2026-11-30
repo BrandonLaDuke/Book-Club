@@ -44,9 +44,8 @@ if (isset($_GET['error'])) {
 <div id="ControlPanel_Announcement">
   <?php
     $announce = "SELECT announcement FROM announcements;";
-    $result = mysqli_query($conn, $announce);
-    $resultCheck = mysqli_num_rows($result);
-    while ($row = mysqli_fetch_assoc($result)) {
+    $stmt = $conn->query($announce);
+    while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
   ?>
   <h2>Login Announcements</h2>
   <div class="admin-announcement">
@@ -85,8 +84,7 @@ if (isset($_GET['error'])) {
 <div id="ControlPanel_UserManagement">
   <h2>Users</h2>
   <?php $sql = "SELECT * FROM users ORDER BY uidUsers ASC;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmt = $conn->query($sql);
    ?>
     <table class="user-card">
       <tr>
@@ -97,7 +95,7 @@ if (isset($_GET['error'])) {
         <th>Verified</th>
         <th>Admin</th>
       </tr>
-      <?php while ($row = mysqli_fetch_assoc($result)) { ?>
+      <?php while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) { ?>
       <tr>
         <td><?php echo $row['uidUsers']; ?></td>
         <td><span><?php echo $row['firstName']; ?></span> <span><?php echo $row['lastName'] ?></span></td>
@@ -189,8 +187,7 @@ if (isset($_GET['error'])) {
 <div id="ControlPanel_BookManagement">
   <h2>Books</h2>
   <?php $sql = "SELECT * FROM books ORDER BY bookid ASC;";
-  $result = mysqli_query($conn, $sql);
-  $resultCheck = mysqli_num_rows($result);
+  $stmt = $conn->query($sql);
    ?>
     <table class="user-card">
       <tr>
@@ -203,7 +200,7 @@ if (isset($_GET['error'])) {
         <th>Description</th>
         <th>Group Picture</th>
       </tr>
-      <?php while ($row = mysqli_fetch_assoc($result)) { ?>
+      <?php while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) { ?>
       <tr>
         <td class="cp-coverArt"><img src="<?php echo $row['coverArtURL']; ?>" alt=""></td>
         <td><?php echo $row['bookTitle']; ?></td>

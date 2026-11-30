@@ -7,28 +7,28 @@ if (isset($_POST['turn-on-SBEL'])) {
   $username = $_POST['username'];
   $sql = "UPDATE users
   SET notiEmail = 1
-  WHERE uidUsers = '$username'";
-  $stmt = mysqli_stmt_init($conn);
-  if (!mysqli_stmt_prepare($stmt, $sql)) {
+  WHERE uidUsers = ?";
+  try {
+    $stmt = $conn->prepare($sql);
+    $stmt->execute([$username]);
+    header("Location: ../settings.php?success=sbel-on");
+  } catch (PDOException $e) {
     header("Location: ../settings.php?error=sqlerror");
     exit();
-  } else {
-    mysqli_stmt_execute($stmt);
-    header("Location: ../settings.php?success=sbel-on");
   }
 } else if (isset($_POST['turn-off-SBEL'])) {
   require 'dbh.inc.php';
   $username = $_POST['username'];
   $sql = "UPDATE users
   SET notiEmail = 0
-  WHERE uidUsers = '$username'";
-  $stmt = mysqli_stmt_init($conn);
-  if (!mysqli_stmt_prepare($stmt, $sql)) {
+  WHERE uidUsers = ?";
+  try {
+    $stmt = $conn->prepare($sql);
+    $stmt->execute([$username]);
+    header("Location: ../settings.php?success=sbel-off");
+  } catch (PDOException $e) {
     header("Location: ../settings.php?error=sqlerror");
     exit();
-  } else {
-    mysqli_stmt_execute($stmt);
-    header("Location: ../settings.php?success=sbel-off");
   }
 } else {
   header("Location: ../index.php");

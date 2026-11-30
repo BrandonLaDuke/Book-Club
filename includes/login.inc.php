@@ -20,16 +20,10 @@ if (isset($_POST['login-submit'])) {
   } else {
 
     $sql = "SELECT * FROM users WHERE uidUsers=? OR emailUsers=?;";
-    $stmt = mysqli_stmt_init($conn);
-
-    if (!mysqli_stmt_prepare($stmt, $sql)) {
-      header("Location: ../index.php?error=sqlerror");
-      exit();
-    } else {
-      mysqli_stmt_bind_param($stmt, "ss", $mailuid, $mailuid);
-      mysqli_stmt_execute($stmt);
-      $result = mysqli_stmt_get_result($stmt);
-      if ($row = mysqli_fetch_assoc($result)) {
+    try {
+      $stmt = $conn->prepare($sql);
+      $stmt->execute([$mailuid, $mailuid]);
+      if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) {
         $pwdCheck = password_verify($password, $row['pwdUsers']);
         if ($pwdCheck == false) {
           header("Location: ../index.php?error=wrongpwd");
@@ -54,10 +48,8 @@ if (isset($_POST['login-submit'])) {
             $_SESSION['endpoint'] = $row['endpoint'];
             $user = $row['idUsers'];
             $suts = "UPDATE users SET lastLogin=now() WHERE idUsers = ?";
-            $stmt = mysqli_stmt_init($conn);
-            mysqli_stmt_prepare($stmt, $suts);
-            mysqli_stmt_bind_param($stmt, "s", $user);
-            mysqli_stmt_execute($stmt);
+            $stmt = $conn->prepare($suts);
+            $stmt->execute([$user]);
             $currentPage = $_POST['currentPage'];
             $returnToPost = $_POST['returnToPost'];
             $returnToBook = $_POST['returnToBook'];
@@ -84,6 +76,9 @@ if (isset($_POST['login-submit'])) {
         header("Location: ../index.php?error=nouser");
         exit();
       }
+    } catch (PDOException $e) {
+      header("Location: ../index.php?error=sqlerror");
+      exit();
     }
   }
 } else {

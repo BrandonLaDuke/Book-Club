@@ -138,19 +138,19 @@ if (isset($_GET['error'])) {
       </div> -->
 
       <?php
-      require 'includes/dbh.inc.php';
-       $sql = "SELECT *
+      require_once 'includes/dbh.inc.php';
+      $sql = "SELECT *
       FROM books
       ORDER BY bookId DESC
-      limit 5";
-      $result = mysqli_query($conn, $sql);
-      $resultCheck = mysqli_num_rows($result); ?>
+      LIMIT 5";
+      $stmt = $conn->query($sql);
+      $books = $stmt->fetchAll(PDO::FETCH_ASSOC); ?>
 
       <div class="books">
         <?php
-        if ($resultCheck > 0) { ?>
+        if (count($books) > 0) { ?>
 
-    <?php   while ($row = mysqli_fetch_assoc($result)) { ?>
+    <?php   foreach ($books as $row) { ?>
         <div class="book">
           <img src="<?php echo $row['coverArtURL']; ?>" alt="">
           <h3><?php echo $row['bookTitle']; ?></h3>
