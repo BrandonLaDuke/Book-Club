@@ -405,14 +405,9 @@ function enrichStreamPosts(PDO $conn, array $posts, array $user): array {
     ");
     $memberAvatarStmt = $conn->prepare("SELECT profilepic, firstName, lastName, displayPreference, uidUsers FROM users WHERE uidUsers = ? LIMIT 1");
 
-    $staffCache = [];
-
     foreach ($posts as &$p) {
         $pid = (int) $p['postId'];
         $cid = (int) $p['clubId'];
-        if (!array_key_exists($cid, $staffCache)) {
-            $staffCache[$cid] = isClubStaff($conn, $user['idUsers'], $cid);
-        }
 
         $postType = trim((string) ($p['postType'] ?? 'user')) ?: 'user';
         $meta = [];
@@ -432,7 +427,7 @@ function enrichStreamPosts(PDO $conn, array $posts, array $user): array {
         $p['authorName'] = $p['uidUsers'] !== '' ? formatDisplayName($p) : ($p['clubName'] ?: 'Book Club');
         $p['authorAvatar'] = normalizeAvatar($p['profilepic'] ?? '');
         $p['isOwner'] = ($postType === 'user' && $p['uidUsers'] === $user['uidUsers']);
-        $p['canDelete'] = $p['isOwner'] || ($postType !== 'user' && $staffCache[$cid]);
+        $p['canDelete'] = $p['isOwner'];
 
         $likeCountStmt->execute([$pid]);
         $p['likeCount'] = (int) $likeCountStmt->fetchColumn();
@@ -1502,15 +1497,16 @@ try {
             $user = requireAuth($conn);
             $body = getJsonBody();
             $postId = (int) ($body['postId'] ?? 0);
-            $pStmt = $conn->prepare("SELECT clubId, uidUsers, postType FROM posts WHERE postId = ?");
+            $pStmt = $conn->prepare("SELECT uidUsers, postType FROM posts WHERE postId = ?");
             $pStmt->execute([$postId]);
             $postRow = $pStmt->fetch(PDO::FETCH_ASSOC);
             if (!$postRow) {
                 jsonResponse(['ok' => false, 'error' => 'Post not found.'], 404);
             }
-            $isOwner = ($postRow['postType'] === 'user' && $postRow['uidUsers'] === $user['uidUsers']);
-            $canStaffDelete = ($postRow['postType'] !== 'user' && isClubStaff($conn, $user['idUsers'], (int) $postRow['clubId']));
-            if (!$isOwner && !$canStaffDelete) {
+            if ($postRow['postType'] !== 'user') {
+                jsonResponse(['ok' => false, 'error' => 'System posts cannot be deleted.'], 403);
+            }
+            if ($postRow['uidUsers'] !== $user['uidUsers']) {
                 jsonResponse(['ok' => false, 'error' => 'Not authorized to delete this post.'], 403);
             }
             $conn->prepare("DELETE FROM posts WHERE postId = ?")->execute([$postId]);

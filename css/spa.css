@@ -2640,3 +2640,47 @@ button {
     flex-wrap: wrap;
   }
 }
+
+.club-leave-footer {
+  margin-top: 24px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.btn-leave-subtle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 5px 11px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.btn-leave-subtle:hover:not(:disabled) {
+  color: #ff7a86;
+  border-color: rgba(255, 77, 94, 0.45);
+  background: rgba(255, 77, 94, 0.08);
+}
+
+.btn-leave-subtle:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.members-expand-bar {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: center;
+}

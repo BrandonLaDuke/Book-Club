@@ -928,10 +928,7 @@
             <span class="material-icons-round">${tag.icon}</span>
             ${esc(tag.label)}
           </span>
-          <div style="display:flex;align-items:center;gap:8px">
-            ${!showClubPill ? `<span class="post-card__time">${formatDate(p.timeStamp)}</span>` : ''}
-            ${p.canDelete ? `<button class="btn-icon delete-post-btn" data-id="${p.postId}" title="Delete automated post"><span class="material-icons-round">delete</span></button>` : ''}
-          </div>
+          ${!showClubPill ? `<span class="post-card__time">${formatDate(p.timeStamp)}</span>` : ''}
         </div>
         ${dynamicBodyHtml}
         ${actionsAndCommentsHtml}
@@ -2737,7 +2734,6 @@
               <span class="nav-badge" style="margin-left:4px">${pendingCount}</span>
             </button>
           ` : '')}
-          <button class="btn-danger" id="leave-club-btn" ${isSoleAdmin ? 'disabled style="opacity:0.45;cursor:not-allowed" title="Assign another admin before leaving, or delete the club in Admin Settings."' : ''}>Leave Club</button>
         </div>
       </div>
 
@@ -2842,12 +2838,13 @@
           <h3 style="margin:0">Members (${data.members.length})</h3>
           ${data.isAdmin ? `<span style="font-size:0.8rem;color:var(--text-muted)">Admins can promote members to Moderator or Admin below</span>` : ''}
         </div>
-        <div class="members-grid">
-          ${data.members.map((m) => {
+        <div class="members-grid" id="club-members-grid">
+          ${data.members.map((m, idx) => {
           const isSelf = Number(m.idUsers) === Number(data.currentUserId);
           const canEditRole = data.isAdmin && !(isSelf && m.role === 'admin' && adminCount <= 1);
+          const isOverflow = idx >= 8;
           return `
-              <div class="member-card member-card--manage" onclick="window.location.hash='#/profile/${esc(m.uidUsers)}'">
+              <div class="member-card member-card--manage${isOverflow ? ' member-card--overflow hidden' : ''}" onclick="window.location.hash='#/profile/${esc(m.uidUsers)}'">
                 <div class="member-card__info">
                   <img class="avatar" src="${esc(m.profilepic)}" alt="">
                   <div style="min-width:0">
@@ -2867,11 +2864,46 @@
             `;
         }).join('')}
         </div>
+        ${data.members.length > 8 ? `
+          <div class="members-expand-bar">
+            <button type="button" class="btn-secondary" id="toggle-all-members-btn" data-expanded="0">
+              <span class="material-icons-round" style="font-size:18px">expand_more</span>
+              <span>View All Members (${data.members.length})</span>
+            </button>
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="club-leave-footer">
+        <span style="font-size:0.8rem;color:var(--text-muted)">
+          ${isSoleAdmin
+            ? 'You are the only admin. Promote another member to Admin before leaving, or delete the club in Admin Settings.'
+            : `No longer want to participate in ${esc(c.clubName)}?`}
+        </span>
+        <button type="button" class="btn-leave-subtle" id="leave-club-btn" ${isSoleAdmin ? 'disabled title="Assign another admin before leaving, or delete the club in Admin Settings."' : ''}>
+          <span class="material-icons-round" style="font-size:15px">exit_to_app</span>
+          Leave Club
+        </button>
       </div>
     `;
 
     if (c.discordServerId || c.discordInviteUrl) {
       hydrateDiscordCard('club-profile-discord-card');
+    }
+
+    const toggleAllMembersBtn = document.getElementById('toggle-all-members-btn');
+    if (toggleAllMembersBtn) {
+      toggleAllMembersBtn.onclick = () => {
+        const expanded = toggleAllMembersBtn.dataset.expanded === '1';
+        const nextExpanded = !expanded;
+        toggleAllMembersBtn.dataset.expanded = nextExpanded ? '1' : '0';
+        $app.querySelectorAll('#club-members-grid .member-card--overflow').forEach((card) => {
+          card.classList.toggle('hidden', !nextExpanded);
+        });
+        toggleAllMembersBtn.innerHTML = nextExpanded
+          ? `<span class="material-icons-round" style="font-size:18px">expand_less</span><span>Show Fewer Members</span>`
+          : `<span class="material-icons-round" style="font-size:18px">expand_more</span><span>View All Members (${data.members.length})</span>`;
+      };
     }
 
     const discordAnnounceBtn = document.getElementById('discord-announce-btn');
