@@ -282,10 +282,8 @@ if (isset($_POST['create-club'])) {
         if ($membership && $membership['role'] === 'admin') {
             $adminCountStmt = $conn->prepare("SELECT COUNT(*) FROM clubMembers WHERE clubId = ? AND role = 'admin'");
             $adminCountStmt->execute([$clubId]);
-            $totalCountStmt = $conn->prepare("SELECT COUNT(*) FROM clubMembers WHERE clubId = ?");
-            $totalCountStmt->execute([$clubId]);
 
-            if ((int) $adminCountStmt->fetchColumn() <= 1 && (int) $totalCountStmt->fetchColumn() > 1) {
+            if ((int) $adminCountStmt->fetchColumn() <= 1) {
                 header("Location: ../clubs.php?error=soleadmin");
                 exit();
             }

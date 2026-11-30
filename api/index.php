@@ -253,31 +253,281 @@ function buildBootstrap(PDO $conn): array {
     ];
 }
 
-function sendClubDiscordWebhook(array $club, string $message): void {
-    $url = trim($club['discordWebhookUrl'] ?? '');
-    if ($url === '' || !function_exists('curl_init')) {
-        return;
+function parseDiscordSettings(array $club): array {
+    $defaults = [
+        'onNewBook'       => true,
+        'onGoalUpdate'    => true,
+        'onBookSuggested' => true,
+        'onVoteStarted'   => true,
+        'onVoteEnded'     => true,
+        'onNewDiscussion' => true,
+        'onNewEvent'      => true,
+        'onNewStreamPost' => false,
+        'onMemberJoined'  => true,
+    ];
+    if (empty($club['discordSettings'])) {
+        return $defaults;
     }
-    $payload = json_encode(['content' => $message, 'username' => $club['clubName'] . ' Bot']);
+    $decoded = json_decode((string) $club['discordSettings'], true);
+    if (!is_array($decoded)) {
+        return $defaults;
+    }
+    foreach ($defaults as $k => $v) {
+        if (array_key_exists($k, $decoded)) {
+            $defaults[$k] = (bool) $decoded[$k];
+        }
+    }
+    return $defaults;
+}
+
+function isValidDiscordWebhook(string $url): bool {
+    return (bool) preg_match('#^https://(canary\.|ptb\.)?(discord\.com|discordapp\.com)/api/webhooks/\d+/[A-Za-z0-9_\-]+#', $url);
+}
+
+function sendClubDiscordEmbed(array $club, string $eventKey, array $embed, string $content = '', ?string $overrideUrl = null): array {
+    $url = trim($overrideUrl !== null ? $overrideUrl : ($club['discordWebhookUrl'] ?? ''));
+    if ($url === '') {
+        return ['sent' => false, 'httpCode' => 0, 'error' => 'No Discord webhook URL configured.'];
+    }
+    if (!isValidDiscordWebhook($url)) {
+        return ['sent' => false, 'httpCode' => 0, 'error' => 'Invalid Discord webhook URL. It should start with https://discord.com/api/webhooks/'];
+    }
+    if ($eventKey !== 'force') {
+        $settings = parseDiscordSettings($club);
+        if (empty($settings[$eventKey])) {
+            return ['sent' => false, 'httpCode' => 0, 'error' => 'Event disabled'];
+        }
+    }
+    if (!function_exists('curl_init')) {
+        return ['sent' => false, 'httpCode' => 0, 'error' => 'PHP cURL extension is not available.'];
+    }
+
+    if (!isset($embed['color'])) {
+        $embed['color'] = 0x1eadf0; // signature cyan
+    }
+    if (!isset($embed['timestamp'])) {
+        $embed['timestamp'] = gmdate('c');
+    }
+    if (!isset($embed['footer'])) {
+        $embed['footer'] = ['text' => ($club['clubName'] ?? 'Book Club') . ' • Book Club'];
+    }
+    if (isset($embed['thumbnail']['url']) && !preg_match('#^https?://#i', (string) $embed['thumbnail']['url'])) {
+        unset($embed['thumbnail']);
+    }
+
+    $body = [
+        'username' => ($club['clubName'] ?? 'Book Club') . ' Bot',
+        'embeds'   => [$embed],
+    ];
+    if ($content !== '') {
+        $body['content'] = $content;
+    }
+
     $ch = curl_init($url);
     curl_setopt($ch, CURLOPT_HTTPHEADER, ['Content-Type: application/json']);
     curl_setopt($ch, CURLOPT_POST, 1);
-    curl_setopt($ch, CURLOPT_POSTFIELDS, $payload);
+    curl_setopt($ch, CURLOPT_POSTFIELDS, json_encode($body));
     curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
-    curl_setopt($ch, CURLOPT_TIMEOUT, 3);
-    @curl_exec($ch);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 5);
+    $resp = curl_exec($ch);
+    $curlErr = curl_error($ch);
+    $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
     curl_close($ch);
+
+    if ($resp === false) {
+        return ['sent' => false, 'httpCode' => 0, 'error' => 'Connection error: ' . $curlErr];
+    }
+    if ($code >= 200 && $code < 300) {
+        return ['sent' => true, 'httpCode' => $code, 'error' => ''];
+    }
+    return ['sent' => false, 'httpCode' => $code, 'error' => "Discord rejected webhook (HTTP $code). Check that the webhook URL is still active."];
+}
+
+function createAutomatedPost(
+    PDO $conn,
+    int $clubId,
+    string $uidUsers,
+    string $postType,
+    string $postText,
+    string $postImg = '',
+    array $meta = []
+): int {
+    $ins = $conn->prepare("
+        INSERT INTO posts (clubId, uidUsers, postType, postMeta, postText, postImg, yTVideo, likeNumPost)
+        VALUES (?, ?, ?, ?, ?, ?, '', 0)
+    ");
+    $ins->execute([
+        $clubId,
+        $uidUsers,
+        $postType,
+        json_encode($meta, JSON_UNESCAPED_SLASHES),
+        $postText,
+        $postImg,
+    ]);
+    return (int) $conn->lastInsertId();
+}
+
+function enrichStreamPosts(PDO $conn, array $posts, array $user): array {
+    if (empty($posts)) {
+        return [];
+    }
+
+    $likeCountStmt = $conn->prepare("SELECT COUNT(*) FROM postsLikes WHERE postId = ?");
+    $likedMeStmt = $conn->prepare("SELECT 1 FROM postsLikes WHERE postId = ? AND userId = ?");
+    $cmtStmt = $conn->prepare("
+        SELECT c.*, u.firstName, u.lastName, u.displayPreference, u.profilepic
+        FROM postComments c
+        LEFT JOIN users u ON c.uidUsers = u.uidUsers
+        WHERE c.postId = ?
+        ORDER BY c.commentId ASC
+    ");
+    $pollStmt = $conn->prepare("
+        SELECT p.*, TIMESTAMPDIFF(SECOND, NOW(), p.endsAt) AS remainingSeconds
+        FROM bookPolls p
+        WHERE p.pollId = ?
+    ");
+    $pollOptStmt = $conn->prepare("
+        SELECT o.bookId, b.bookTitle, b.bookAuthor, b.coverArtURL,
+               (SELECT COUNT(*) FROM bookPollVotes v WHERE v.pollId = o.pollId AND v.bookId = o.bookId) AS voteCount
+        FROM bookPollOptions o
+        INNER JOIN books b ON o.bookId = b.bookId
+        WHERE o.pollId = ?
+        ORDER BY voteCount DESC, o.optionId ASC
+    ");
+    $pollMyVoteStmt = $conn->prepare("SELECT bookId FROM bookPollVotes WHERE pollId = ? AND userId = ?");
+    $evtStmt = $conn->prepare("
+        SELECT e.*,
+               (SELECT COUNT(*) FROM clubEventRsvps r WHERE r.eventId = e.eventId AND r.status = 'going') AS goingCount,
+               (SELECT COUNT(*) FROM clubEventRsvps r WHERE r.eventId = e.eventId AND r.status = 'maybe') AS maybeCount,
+               (SELECT r.status FROM clubEventRsvps r WHERE r.eventId = e.eventId AND r.userId = ? LIMIT 1) AS myRsvp
+        FROM clubEvents e
+        WHERE e.eventId = ?
+    ");
+    $memberAvatarStmt = $conn->prepare("SELECT profilepic, firstName, lastName, displayPreference, uidUsers FROM users WHERE uidUsers = ? LIMIT 1");
+
+    $staffCache = [];
+
+    foreach ($posts as &$p) {
+        $pid = (int) $p['postId'];
+        $cid = (int) $p['clubId'];
+        if (!array_key_exists($cid, $staffCache)) {
+            $staffCache[$cid] = isClubStaff($conn, $user['idUsers'], $cid);
+        }
+
+        $postType = trim((string) ($p['postType'] ?? 'user')) ?: 'user';
+        $meta = [];
+        if (!empty($p['postMeta'])) {
+            $decoded = json_decode((string) $p['postMeta'], true);
+            if (is_array($decoded)) {
+                $meta = $decoded;
+            }
+        }
+
+        $p['postId'] = $pid;
+        $p['clubId'] = $cid;
+        $p['clubName'] = $p['clubName'] ?? '';
+        $p['clubIcon'] = $p['clubIcon'] ?? '';
+        $p['postType'] = $postType;
+        $p['postMeta'] = $meta;
+        $p['authorName'] = $p['uidUsers'] !== '' ? formatDisplayName($p) : ($p['clubName'] ?: 'Book Club');
+        $p['authorAvatar'] = normalizeAvatar($p['profilepic'] ?? '');
+        $p['isOwner'] = ($postType === 'user' && $p['uidUsers'] === $user['uidUsers']);
+        $p['canDelete'] = $p['isOwner'] || ($postType !== 'user' && $staffCache[$cid]);
+
+        $likeCountStmt->execute([$pid]);
+        $p['likeCount'] = (int) $likeCountStmt->fetchColumn();
+
+        $likedMeStmt->execute([$pid, $user['idUsers']]);
+        $p['likedByMe'] = (bool) $likedMeStmt->fetchColumn();
+
+        $cmtStmt->execute([$pid]);
+        $p['comments'] = array_map(function ($c) {
+            return [
+                'commentId' => (int) $c['commentId'],
+                'uidUsers' => $c['uidUsers'],
+                'authorName' => formatDisplayName($c),
+                'authorAvatar' => normalizeAvatar($c['profilepic']),
+                'commentText' => $c['commentText'],
+            ];
+        }, $cmtStmt->fetchAll(PDO::FETCH_ASSOC));
+
+        // Dynamic live hydration for automated posts
+        if ($postType === 'vote_started' && !empty($meta['pollId'])) {
+            $pollId = (int) $meta['pollId'];
+            $pollStmt->execute([$pollId]);
+            if ($pollRow = $pollStmt->fetch(PDO::FETCH_ASSOC)) {
+                $pollOptStmt->execute([$pollId]);
+                $options = array_map(function ($o) {
+                    return [
+                        'bookId' => (int) $o['bookId'],
+                        'bookTitle' => $o['bookTitle'],
+                        'bookAuthor' => $o['bookAuthor'],
+                        'coverArtURL' => $o['coverArtURL'] ?: 'img/books.jpg',
+                        'voteCount' => (int) $o['voteCount'],
+                    ];
+                }, $pollOptStmt->fetchAll(PDO::FETCH_ASSOC));
+
+                $pollMyVoteStmt->execute([$pollId, $user['idUsers']]);
+                $myVoteBookId = $pollMyVoteStmt->fetchColumn();
+
+                $p['livePoll'] = [
+                    'pollId' => $pollId,
+                    'title' => $pollRow['title'],
+                    'status' => $pollRow['status'],
+                    'endsAt' => $pollRow['endsAt'],
+                    'remainingSeconds' => max(0, (int) $pollRow['remainingSeconds']),
+                    'totalVotes' => array_sum(array_column($options, 'voteCount')),
+                    'myVoteBookId' => $myVoteBookId ? (int) $myVoteBookId : null,
+                    'winnerBookId' => $pollRow['winnerBookId'] ? (int) $pollRow['winnerBookId'] : null,
+                    'options' => $options,
+                ];
+            } else {
+                $p['livePoll'] = null;
+            }
+        } elseif ($postType === 'event_created' && !empty($meta['eventId'])) {
+            $evtStmt->execute([$user['idUsers'], (int) $meta['eventId']]);
+            if ($e = $evtStmt->fetch(PDO::FETCH_ASSOC)) {
+                $p['liveEvent'] = [
+                    'eventId'     => (int) $e['eventId'],
+                    'title'       => $e['title'],
+                    'eventType'   => $e['eventType'],
+                    'meetingMode' => $e['meetingMode'],
+                    'meetingUrl'  => $e['meetingUrl'],
+                    'location'    => $e['location'],
+                    'description' => $e['description'] ?? '',
+                    'startsAt'    => $e['startsAt'],
+                    'endsAt'      => $e['endsAt'],
+                    'goingCount'  => (int) $e['goingCount'],
+                    'maybeCount'  => (int) $e['maybeCount'],
+                    'myRsvp'      => $e['myRsvp'] ?: null,
+                ];
+            } else {
+                $p['liveEvent'] = null;
+            }
+        } elseif ($postType === 'member_joined' && !empty($meta['joinedUid'])) {
+            $memberAvatarStmt->execute([(string) $meta['joinedUid']]);
+            if ($mu = $memberAvatarStmt->fetch(PDO::FETCH_ASSOC)) {
+                $p['postMeta']['joinedAvatar'] = normalizeAvatar($mu['profilepic']);
+                $p['postMeta']['joinedName'] = formatDisplayName($mu);
+            } else {
+                $p['postMeta']['joinedAvatar'] = normalizeAvatar($meta['joinedAvatar'] ?? '');
+            }
+        }
+    }
+    unset($p);
+
+    return $posts;
 }
 
 function closePollAndSelectWinner(PDO $conn, array $club, int $pollId): ?array {
     $clubId = (int) $club['clubId'];
     $winnerStmt = $conn->prepare("
-        SELECT o.bookId, b.bookTitle, b.bookAuthor, COUNT(v.voteId) AS voteCount
+        SELECT o.bookId, b.bookTitle, b.bookAuthor, b.coverArtURL, COUNT(v.voteId) AS voteCount
         FROM bookPollOptions o
         INNER JOIN books b ON o.bookId = b.bookId
         LEFT JOIN bookPollVotes v ON v.pollId = o.pollId AND v.bookId = o.bookId
         WHERE o.pollId = ? AND b.clubId = ?
-        GROUP BY o.optionId, o.bookId, b.bookTitle, b.bookAuthor
+        GROUP BY o.optionId, o.bookId, b.bookTitle, b.bookAuthor, b.coverArtURL
         ORDER BY voteCount DESC, o.optionId ASC
         LIMIT 1
     ");
@@ -292,10 +542,34 @@ function closePollAndSelectWinner(PDO $conn, array $club, int $pollId): ?array {
         $conn->prepare("UPDATE bookPolls SET status = 'closed', winnerBookId = ? WHERE pollId = ?")
             ->execute([$winnerBookId, $pollId]);
 
-        sendClubDiscordWebhook(
-            $club,
-            "Book vote ended! **{$winner['bookTitle']}** by {$winner['bookAuthor']} won with {$winner['voteCount']} vote(s) and has been added to the Reading Queue!"
+        $coverUrl = $winner['coverArtURL'] ?: 'img/books.jpg';
+        createAutomatedPost(
+            $conn,
+            $clubId,
+            '',
+            'vote_ended',
+            "{$winner['bookTitle']} won the book vote and was added to the Reading Queue!",
+            $coverUrl,
+            [
+                'pollId'     => $pollId,
+                'bookId'     => $winnerBookId,
+                'bookTitle'  => $winner['bookTitle'],
+                'bookAuthor' => $winner['bookAuthor'] ?: 'Unknown Author',
+                'coverUrl'   => $coverUrl,
+                'voteCount'  => (int) $winner['voteCount'],
+            ]
         );
+
+        sendClubDiscordEmbed($club, 'onVoteEnded', [
+            'title'       => '🏆 Book Vote Winner Selected!',
+            'description' => "**{$winner['bookTitle']}** has won the vote and been added to the Reading Queue!",
+            'color'       => 0x0afb60,
+            'thumbnail'   => ['url' => $winner['coverArtURL'] ?? ''],
+            'fields'      => [
+                ['name' => 'Author', 'value' => $winner['bookAuthor'] ?: 'Unknown', 'inline' => true],
+                ['name' => 'Votes', 'value' => (string) $winner['voteCount'], 'inline' => true],
+            ],
+        ]);
     } else {
         $conn->prepare("UPDATE bookPolls SET status = 'closed' WHERE pollId = ?")
             ->execute([$pollId]);
@@ -568,7 +842,7 @@ try {
             $body = getJsonBody();
             $clubId = (int) ($body['clubId'] ?? 0);
 
-            $stmt = $conn->prepare("SELECT clubId, isPrivate FROM clubs WHERE clubId = ?");
+            $stmt = $conn->prepare("SELECT * FROM clubs WHERE clubId = ?");
             $stmt->execute([$clubId]);
             $club = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$club) {
@@ -577,9 +851,29 @@ try {
             if ((int) $club['isPrivate'] === 1) {
                 jsonResponse(['ok' => false, 'error' => 'This club is private. Use an invite code or request to join.'], 403);
             }
-            $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')")
-                ->execute([$clubId, $user['idUsers']]);
+            $insMem = $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')");
+            $insMem->execute([$clubId, $user['idUsers']]);
             $_SESSION['activeClubId'] = $clubId;
+            if ($insMem->rowCount() > 0) {
+                createAutomatedPost(
+                    $conn,
+                    $clubId,
+                    $user['uidUsers'],
+                    'member_joined',
+                    "Welcome {$user['displayName']} to {$club['clubName']}!",
+                    $user['profilepic'],
+                    [
+                        'joinedUid'    => $user['uidUsers'],
+                        'joinedName'   => $user['displayName'],
+                        'joinedAvatar' => $user['profilepic'],
+                    ]
+                );
+                sendClubDiscordEmbed($club, 'onMemberJoined', [
+                    'title'       => '👋 New Club Member!',
+                    'description' => "**{$user['displayName']}** just joined **{$club['clubName']}**!",
+                    'color'       => 0x0afb60,
+                ]);
+            }
             jsonResponse(buildBootstrap($conn));
         }
 
@@ -590,18 +884,38 @@ try {
             if ($code === '') {
                 jsonResponse(['ok' => false, 'error' => 'Please enter an invite code.'], 400);
             }
-            $stmt = $conn->prepare("SELECT clubId FROM clubs WHERE UPPER(inviteCode) = ?");
+            $stmt = $conn->prepare("SELECT * FROM clubs WHERE UPPER(inviteCode) = ?");
             $stmt->execute([$code]);
             $club = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$club) {
                 jsonResponse(['ok' => false, 'error' => 'Invalid invite code.'], 404);
             }
             $clubId = (int) $club['clubId'];
-            $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')")
-                ->execute([$clubId, $user['idUsers']]);
+            $insMem = $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')");
+            $insMem->execute([$clubId, $user['idUsers']]);
             $conn->prepare("DELETE FROM clubJoinRequests WHERE clubId = ? AND userId = ?")
                 ->execute([$clubId, $user['idUsers']]);
             $_SESSION['activeClubId'] = $clubId;
+            if ($insMem->rowCount() > 0) {
+                createAutomatedPost(
+                    $conn,
+                    $clubId,
+                    $user['uidUsers'],
+                    'member_joined',
+                    "Welcome {$user['displayName']} to {$club['clubName']}!",
+                    $user['profilepic'],
+                    [
+                        'joinedUid'    => $user['uidUsers'],
+                        'joinedName'   => $user['displayName'],
+                        'joinedAvatar' => $user['profilepic'],
+                    ]
+                );
+                sendClubDiscordEmbed($club, 'onMemberJoined', [
+                    'title'       => '👋 New Club Member!',
+                    'description' => "**{$user['displayName']}** joined **{$club['clubName']}** via invite code!",
+                    'color'       => 0x0afb60,
+                ]);
+            }
             jsonResponse(buildBootstrap($conn));
         }
 
@@ -640,10 +954,40 @@ try {
                 jsonResponse(['ok' => false, 'error' => 'Not authorized.'], 403);
             }
             if ($decision === 'approve') {
-                $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')")
-                    ->execute([$clubId, (int) $req['userId']]);
+                $insMem = $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')");
+                $insMem->execute([$clubId, (int) $req['userId']]);
                 $conn->prepare("UPDATE clubJoinRequests SET status = 'approved' WHERE requestId = ?")
                     ->execute([$requestId]);
+                if ($insMem->rowCount() > 0) {
+                    $uStmt = $conn->prepare("SELECT uidUsers, firstName, lastName, displayPreference, profilepic FROM users WHERE idUsers = ?");
+                    $uStmt->execute([(int) $req['userId']]);
+                    $joinedUser = $uStmt->fetch(PDO::FETCH_ASSOC);
+                    $cStmt = $conn->prepare("SELECT * FROM clubs WHERE clubId = ?");
+                    $cStmt->execute([$clubId]);
+                    $targetClub = $cStmt->fetch(PDO::FETCH_ASSOC);
+                    if ($joinedUser && $targetClub) {
+                        $jName = formatDisplayName($joinedUser);
+                        $jAvatar = normalizeAvatar($joinedUser['profilepic']);
+                        createAutomatedPost(
+                            $conn,
+                            $clubId,
+                            $joinedUser['uidUsers'],
+                            'member_joined',
+                            "Welcome {$jName} to {$targetClub['clubName']}!",
+                            $jAvatar,
+                            [
+                                'joinedUid'    => $joinedUser['uidUsers'],
+                                'joinedName'   => $jName,
+                                'joinedAvatar' => $jAvatar,
+                            ]
+                        );
+                        sendClubDiscordEmbed($targetClub, 'onMemberJoined', [
+                            'title'       => '👋 New Club Member!',
+                            'description' => "**{$jName}** was approved and joined **{$targetClub['clubName']}**!",
+                            'color'       => 0x0afb60,
+                        ]);
+                    }
+                }
             } else {
                 $conn->prepare("UPDATE clubJoinRequests SET status = 'rejected' WHERE requestId = ?")
                     ->execute([$requestId]);
@@ -660,10 +1004,14 @@ try {
             $roleStmt->execute([$clubId, $user['idUsers']]);
             $mem = $roleStmt->fetch(PDO::FETCH_ASSOC);
             if ($mem && $mem['role'] === 'admin') {
-                $admins = (int) $conn->query("SELECT COUNT(*) FROM clubMembers WHERE clubId = $clubId AND role = 'admin'")->fetchColumn();
-                $total = (int) $conn->query("SELECT COUNT(*) FROM clubMembers WHERE clubId = $clubId")->fetchColumn();
-                if ($admins <= 1 && $total > 1) {
-                    jsonResponse(['ok' => false, 'error' => 'You cannot leave while you are the only admin with other members in the club.'], 400);
+                $adminCountStmt = $conn->prepare("SELECT COUNT(*) FROM clubMembers WHERE clubId = ? AND role = 'admin'");
+                $adminCountStmt->execute([$clubId]);
+                $admins = (int) $adminCountStmt->fetchColumn();
+                if ($admins <= 1) {
+                    jsonResponse([
+                        'ok' => false,
+                        'error' => 'You are the only admin. Assign another admin before leaving, or delete the club in Admin Settings.',
+                    ], 400);
                 }
             }
             $conn->prepare("DELETE FROM clubMembers WHERE clubId = ? AND userId = ?")
@@ -671,6 +1019,67 @@ try {
             if (isset($_SESSION['activeClubId']) && (int) $_SESSION['activeClubId'] === $clubId) {
                 unset($_SESSION['activeClubId']);
             }
+            jsonResponse(buildBootstrap($conn));
+        }
+
+        case 'club_delete': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+
+            if (!isClubAdmin($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins can delete a club.'], 403);
+            }
+
+            $body = getJsonBody();
+            $confirmName = trim((string) ($body['confirmName'] ?? ''));
+            if (strcasecmp($confirmName, $club['clubName']) !== 0) {
+                jsonResponse(['ok' => false, 'error' => 'Club name confirmation did not match.'], 400);
+            }
+
+            try {
+                $conn->beginTransaction();
+
+                // Events & RSVPs
+                $conn->prepare("DELETE FROM clubEventRsvps WHERE eventId IN (SELECT eventId FROM clubEvents WHERE clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM clubEvents WHERE clubId = ?")->execute([$clubId]);
+
+                // Book Polls
+                $conn->prepare("DELETE FROM bookPollVotes WHERE pollId IN (SELECT pollId FROM bookPolls WHERE clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM bookPollOptions WHERE pollId IN (SELECT pollId FROM bookPolls WHERE clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM bookPolls WHERE clubId = ?")->execute([$clubId]);
+
+                // Books, Comments & Ratings
+                $conn->prepare("DELETE FROM booksComments WHERE bookId IN (SELECT bookId FROM books WHERE clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM bookRatings WHERE bookId IN (SELECT bookId FROM books WHERE clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM books WHERE clubId = ?")->execute([$clubId]);
+
+                // Stream Posts, Comments, Likes & Following
+                $conn->prepare("DELETE FROM postComments WHERE postId IN (SELECT postId FROM posts WHERE clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM postsLikes WHERE postId IN (SELECT postId FROM posts WHERE clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM postFollowing WHERE postId IN (SELECT postId FROM posts WHERE clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM posts WHERE clubId = ?")->execute([$clubId]);
+
+                // Discussion Board Threads, Replies & Votes
+                $conn->prepare("DELETE FROM discussionVotes WHERE targetType = 'reply' AND targetId IN (SELECT r.replyId FROM discussionReplies r INNER JOIN discussionThreads t ON r.threadId = t.threadId WHERE t.clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM discussionVotes WHERE targetType = 'thread' AND targetId IN (SELECT threadId FROM discussionThreads WHERE clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM discussionReplies WHERE threadId IN (SELECT threadId FROM discussionThreads WHERE clubId = ?)")->execute([$clubId]);
+                $conn->prepare("DELETE FROM discussionThreads WHERE clubId = ?")->execute([$clubId]);
+
+                // Club Requests, Members, and Club record
+                $conn->prepare("DELETE FROM clubJoinRequests WHERE clubId = ?")->execute([$clubId]);
+                $conn->prepare("DELETE FROM clubMembers WHERE clubId = ?")->execute([$clubId]);
+                $conn->prepare("DELETE FROM clubs WHERE clubId = ?")->execute([$clubId]);
+
+                $conn->commit();
+            } catch (PDOException $e) {
+                if ($conn->inTransaction()) {
+                    $conn->rollBack();
+                }
+                throw $e;
+            }
+
+            unset($_SESSION['activeClubId'], $_SESSION['activeClubName'], $_SESSION['activeClubRole']);
             jsonResponse(buildBootstrap($conn));
         }
 
@@ -718,6 +1127,9 @@ try {
             $threadCount = (int) $conn->query("SELECT COUNT(*) FROM discussionThreads WHERE clubId = $clubId")->fetchColumn();
 
             $clubData = $club;
+            $hasWebhook = trim((string) ($club['discordWebhookUrl'] ?? '')) !== '';
+            $discordSettings = parseDiscordSettings($club);
+            unset($clubData['discordSettings']);
             if (!$isAdmin) {
                 unset($clubData['inviteCode'], $clubData['discordWebhookUrl']);
             }
@@ -727,6 +1139,8 @@ try {
                 'club' => $clubData,
                 'isAdmin' => $isAdmin,
                 'isStaff' => $isStaff,
+                'hasWebhook' => $hasWebhook,
+                'discordSettings' => $discordSettings,
                 'currentUserId' => $user['idUsers'],
                 'members' => $members,
                 'pendingRequests' => $pendingRequests,
@@ -798,9 +1212,24 @@ try {
 
             $desc = trim($body['clubDescription'] ?? $club['clubDescription']);
             $isPrivate = isset($body['isPrivate']) ? ((int) $body['isPrivate'] ? 1 : 0) : (int) $club['isPrivate'];
-            $discordInvite = trim($body['discordInviteUrl'] ?? '');
-            $discordServerId = trim($body['discordServerId'] ?? '');
-            $discordWebhook = trim($body['discordWebhookUrl'] ?? '');
+            $discordInvite = normalizeHttpUrl((string) ($body['discordInviteUrl'] ?? ''));
+            $discordServerId = preg_replace('/[^0-9]/', '', trim((string) ($body['discordServerId'] ?? '')));
+            $discordWebhook = trim((string) ($body['discordWebhookUrl'] ?? ''));
+            if ($discordWebhook !== '' && !isValidDiscordWebhook($discordWebhook)) {
+                jsonResponse(['ok' => false, 'error' => 'Invalid Discord webhook URL. It must start with https://discord.com/api/webhooks/'], 400);
+            }
+
+            $discordSettings = parseDiscordSettings($club);
+            if (isset($body['discordSettingsJson'])) {
+                $parsed = json_decode((string) $body['discordSettingsJson'], true);
+                if (is_array($parsed)) {
+                    foreach ($discordSettings as $k => $v) {
+                        if (array_key_exists($k, $parsed)) {
+                            $discordSettings[$k] = (bool) $parsed[$k];
+                        }
+                    }
+                }
+            }
 
             $clubIcon = $club['clubIcon'] ?? '';
             $uploadedIcon = handleImageUpload('clubIconFile');
@@ -817,11 +1246,121 @@ try {
 
             $conn->prepare("
                 UPDATE clubs
-                SET clubDescription = ?, isPrivate = ?, discordInviteUrl = ?, discordServerId = ?, discordWebhookUrl = ?, clubIcon = ?
+                SET clubDescription = ?, isPrivate = ?, discordInviteUrl = ?, discordServerId = ?, discordWebhookUrl = ?, discordSettings = ?, clubIcon = ?
                 WHERE clubId = ?
-            ")->execute([$desc, $isPrivate, $discordInvite, $discordServerId, $discordWebhook, $clubIcon, $clubId]);
+            ")->execute([$desc, $isPrivate, $discordInvite, $discordServerId, $discordWebhook, json_encode($discordSettings), $clubIcon, $clubId]);
 
             jsonResponse(buildBootstrap($conn));
+        }
+
+        case 'club_discord_status': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $serverId = preg_replace('/[^0-9]/', '', (string) ($club['discordServerId'] ?? ''));
+            $inviteUrl = trim((string) ($club['discordInviteUrl'] ?? ''));
+
+            if ($serverId === '' && $inviteUrl === '') {
+                jsonResponse(['ok' => true, 'configured' => false]);
+            }
+
+            $result = [
+                'ok'            => true,
+                'configured'    => true,
+                'inviteUrl'     => $inviteUrl,
+                'serverId'      => $serverId,
+                'widgetEnabled' => false,
+                'serverName'    => $club['clubName'] . ' Discord',
+                'presenceCount' => 0,
+                'onlineMembers' => [],
+                'channels'      => [],
+            ];
+
+            if ($serverId !== '') {
+                $widget = fetchExternalJson("https://discord.com/api/guilds/{$serverId}/widget.json");
+                if ($widget && isset($widget['name'])) {
+                    $result['widgetEnabled'] = true;
+                    $result['serverName'] = (string) $widget['name'];
+                    $result['presenceCount'] = (int) ($widget['presence_count'] ?? 0);
+                    if (!empty($widget['instant_invite']) && $result['inviteUrl'] === '') {
+                        $result['inviteUrl'] = (string) $widget['instant_invite'];
+                    }
+                    $members = [];
+                    foreach (array_slice($widget['members'] ?? [], 0, 14) as $m) {
+                        $members[] = [
+                            'username'  => (string) ($m['username'] ?? 'Member'),
+                            'status'    => (string) ($m['status'] ?? 'online'),
+                            'avatarUrl' => (string) ($m['avatar_url'] ?? ''),
+                        ];
+                    }
+                    $result['onlineMembers'] = $members;
+                    $channels = [];
+                    foreach (array_slice($widget['channels'] ?? [], 0, 6) as $ch) {
+                        $channels[] = ['name' => (string) ($ch['name'] ?? '')];
+                    }
+                    $result['channels'] = $channels;
+                }
+            }
+
+            jsonResponse($result);
+        }
+
+        case 'club_discord_test': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            if (!isClubAdmin($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins can test the Discord webhook.'], 403);
+            }
+            $body = getJsonBody();
+            $overrideUrl = isset($body['webhookUrl']) && trim((string) $body['webhookUrl']) !== ''
+                ? trim((string) $body['webhookUrl'])
+                : null;
+
+            $res = sendClubDiscordEmbed($club, 'force', [
+                'title'       => '✅ Discord Integration Connected!',
+                'description' => "Your book club **{$club['clubName']}** is now connected to this Discord channel.",
+                'color'       => 0x0afb60,
+                'fields'      => [
+                    ['name' => 'Tested By', 'value' => $user['displayName'], 'inline' => true],
+                    ['name' => 'Status', 'value' => 'Webhook working!', 'inline' => true],
+                ],
+            ], '', $overrideUrl);
+
+            if (!$res['sent']) {
+                jsonResponse(['ok' => false, 'error' => $res['error']], 400);
+            }
+            jsonResponse(['ok' => true, 'message' => 'Test embed sent to Discord!']);
+        }
+
+        case 'club_discord_announce': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            if (!isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins or moderators can send Discord announcements.'], 403);
+            }
+            $body = getJsonBody();
+            $title = trim((string) ($body['title'] ?? 'Club Announcement'));
+            $message = trim((string) ($body['message'] ?? ''));
+            $mention = (string) ($body['mention'] ?? '');
+            if ($message === '') {
+                jsonResponse(['ok' => false, 'error' => 'Announcement message cannot be empty.'], 400);
+            }
+            $prefix = in_array($mention, ['@everyone', '@here'], true) ? $mention : '';
+
+            $res = sendClubDiscordEmbed($club, 'force', [
+                'title'       => '📣 ' . ($title !== '' ? $title : 'Club Announcement'),
+                'description' => $message,
+                'color'       => 0x1eadf0,
+                'fields'      => [
+                    ['name' => 'Posted By', 'value' => $user['displayName'], 'inline' => true],
+                ],
+            ], $prefix);
+
+            if (!$res['sent']) {
+                jsonResponse(['ok' => false, 'error' => $res['error']], 400);
+            }
+            jsonResponse(['ok' => true, 'message' => 'Announcement sent to Discord!']);
         }
 
         // ==================== STREAM ====================
@@ -832,51 +1371,16 @@ try {
             $clubId = (int) $club['clubId'];
 
             $postsStmt = $conn->prepare("
-                SELECT p.*, u.firstName, u.lastName, u.displayPreference, u.profilepic
+                SELECT p.*, c.clubName, c.clubIcon, u.firstName, u.lastName, u.displayPreference, u.profilepic
                 FROM posts p
+                INNER JOIN clubs c ON p.clubId = c.clubId
                 LEFT JOIN users u ON p.uidUsers = u.uidUsers
                 WHERE p.clubId = ?
                 ORDER BY p.postId DESC
                 LIMIT 50
             ");
             $postsStmt->execute([$clubId]);
-            $posts = $postsStmt->fetchAll(PDO::FETCH_ASSOC);
-
-            $likeCountStmt = $conn->prepare("SELECT COUNT(*) FROM postsLikes WHERE postId = ?");
-            $likedMeStmt = $conn->prepare("SELECT 1 FROM postsLikes WHERE postId = ? AND userId = ?");
-            $cmtStmt = $conn->prepare("
-                SELECT c.*, u.firstName, u.lastName, u.displayPreference, u.profilepic
-                FROM postComments c
-                LEFT JOIN users u ON c.uidUsers = u.uidUsers
-                WHERE c.postId = ?
-                ORDER BY c.commentId ASC
-            ");
-
-            foreach ($posts as &$p) {
-                $pid = (int) $p['postId'];
-                $p['postId'] = $pid;
-                $p['authorName'] = formatDisplayName($p);
-                $p['authorAvatar'] = normalizeAvatar($p['profilepic']);
-                $p['isOwner'] = ($p['uidUsers'] === $user['uidUsers']);
-
-                $likeCountStmt->execute([$pid]);
-                $p['likeCount'] = (int) $likeCountStmt->fetchColumn();
-
-                $likedMeStmt->execute([$pid, $user['idUsers']]);
-                $p['likedByMe'] = (bool) $likedMeStmt->fetchColumn();
-
-                $cmtStmt->execute([$pid]);
-                $p['comments'] = array_map(function ($c) {
-                    return [
-                        'commentId' => (int) $c['commentId'],
-                        'uidUsers' => $c['uidUsers'],
-                        'authorName' => formatDisplayName($c),
-                        'authorAvatar' => normalizeAvatar($c['profilepic']),
-                        'commentText' => $c['commentText'],
-                    ];
-                }, $cmtStmt->fetchAll(PDO::FETCH_ASSOC));
-            }
-            unset($p);
+            $posts = enrichStreamPosts($conn, $postsStmt->fetchAll(PDO::FETCH_ASSOC), $user);
 
             // Currently reading & reading next for sidebar
             $curStmt = $conn->prepare("SELECT * FROM books WHERE clubId = ? AND readingStatus = 1 LIMIT 1");
@@ -887,11 +1391,21 @@ try {
             $nextStmt->execute([$clubId]);
             $readingNext = $nextStmt->fetch(PDO::FETCH_ASSOC) ?: null;
 
+            $nextEvtStmt = $conn->prepare("
+                SELECT * FROM clubEvents
+                WHERE clubId = ? AND startsAt >= NOW()
+                ORDER BY startsAt ASC
+                LIMIT 1
+            ");
+            $nextEvtStmt->execute([$clubId]);
+            $nextEvent = $nextEvtStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+
             jsonResponse([
                 'ok' => true,
                 'posts' => $posts,
                 'currentlyReading' => $currentlyReading,
                 'readingNext' => $readingNext,
+                'nextEvent' => $nextEvent,
                 'club' => [
                     'clubId' => $clubId,
                     'clubName' => $club['clubName'],
@@ -899,6 +1413,46 @@ try {
                     'discordInviteUrl' => $club['discordInviteUrl'] ?? '',
                     'discordServerId' => $club['discordServerId'] ?? '',
                 ],
+            ]);
+        }
+
+        case 'feed_all': {
+            $user = requireAuth($conn);
+            $userClubs = getUserClubs($conn, $user['idUsers']);
+            if (empty($userClubs)) {
+                jsonResponse(['ok' => true, 'posts' => [], 'clubs' => []]);
+            }
+
+            foreach ($userClubs as $uc) {
+                finalizeExpiredPolls($conn, $uc);
+            }
+
+            $allowedIds = array_map(fn($c) => (int) $c['clubId'], $userClubs);
+            $filterClubId = isset($_GET['clubId']) ? (int) $_GET['clubId'] : 0;
+            if ($filterClubId > 0 && in_array($filterClubId, $allowedIds, true)) {
+                $targetIds = [$filterClubId];
+            } else {
+                $targetIds = $allowedIds;
+            }
+
+            $placeholders = implode(',', array_fill(0, count($targetIds), '?'));
+            $postsStmt = $conn->prepare("
+                SELECT p.*, c.clubName, c.clubIcon, u.firstName, u.lastName, u.displayPreference, u.profilepic
+                FROM posts p
+                INNER JOIN clubs c ON p.clubId = c.clubId
+                LEFT JOIN users u ON p.uidUsers = u.uidUsers
+                WHERE p.clubId IN ($placeholders)
+                ORDER BY p.postId DESC
+                LIMIT 60
+            ");
+            $postsStmt->execute($targetIds);
+            $posts = enrichStreamPosts($conn, $postsStmt->fetchAll(PDO::FETCH_ASSOC), $user);
+
+            jsonResponse([
+                'ok' => true,
+                'posts' => $posts,
+                'clubs' => $userClubs,
+                'filterClubId' => $filterClubId > 0 && in_array($filterClubId, $allowedIds, true) ? $filterClubId : 0,
             ]);
         }
 
@@ -913,11 +1467,22 @@ try {
             }
 
             $ins = $conn->prepare("
-                INSERT INTO posts (clubId, uidUsers, postText, postImg, yTVideo, likeNumPost)
-                VALUES (?, ?, ?, '', '', 0)
+                INSERT INTO posts (clubId, uidUsers, postType, postMeta, postText, postImg, yTVideo, likeNumPost)
+                VALUES (?, ?, 'user', NULL, ?, '', '', 0)
             ");
             $ins->execute([(int) $club['clubId'], $user['uidUsers'], $text]);
-            jsonResponse(['ok' => true, 'postId' => (int) $conn->lastInsertId()]);
+            $newPostId = (int) $conn->lastInsertId();
+
+            sendClubDiscordEmbed($club, 'onNewStreamPost', [
+                'title'       => '💬 New Stream Update',
+                'description' => strlen($text) > 350 ? substr($text, 0, 347) . '...' : $text,
+                'color'       => 0x1eadf0,
+                'fields'      => [
+                    ['name' => 'Author', 'value' => $user['displayName'], 'inline' => true],
+                ],
+            ]);
+
+            jsonResponse(['ok' => true, 'postId' => $newPostId]);
         }
 
         case 'post_edit': {
@@ -928,7 +1493,7 @@ try {
             if ($text === '') {
                 jsonResponse(['ok' => false, 'error' => 'Post text cannot be empty.'], 400);
             }
-            $upd = $conn->prepare("UPDATE posts SET postText = ? WHERE postId = ? AND uidUsers = ?");
+            $upd = $conn->prepare("UPDATE posts SET postText = ? WHERE postId = ? AND uidUsers = ? AND postType = 'user'");
             $upd->execute([$text, $postId, $user['uidUsers']]);
             jsonResponse(['ok' => true]);
         }
@@ -937,8 +1502,18 @@ try {
             $user = requireAuth($conn);
             $body = getJsonBody();
             $postId = (int) ($body['postId'] ?? 0);
-            $conn->prepare("DELETE FROM posts WHERE postId = ? AND uidUsers = ?")
-                ->execute([$postId, $user['uidUsers']]);
+            $pStmt = $conn->prepare("SELECT clubId, uidUsers, postType FROM posts WHERE postId = ?");
+            $pStmt->execute([$postId]);
+            $postRow = $pStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$postRow) {
+                jsonResponse(['ok' => false, 'error' => 'Post not found.'], 404);
+            }
+            $isOwner = ($postRow['postType'] === 'user' && $postRow['uidUsers'] === $user['uidUsers']);
+            $canStaffDelete = ($postRow['postType'] !== 'user' && isClubStaff($conn, $user['idUsers'], (int) $postRow['clubId']));
+            if (!$isOwner && !$canStaffDelete) {
+                jsonResponse(['ok' => false, 'error' => 'Not authorized to delete this post.'], 403);
+            }
+            $conn->prepare("DELETE FROM posts WHERE postId = ?")->execute([$postId]);
             $conn->prepare("DELETE FROM postComments WHERE postId = ?")->execute([$postId]);
             $conn->prepare("DELETE FROM postsLikes WHERE postId = ?")->execute([$postId]);
             jsonResponse(['ok' => true]);
@@ -1262,7 +1837,20 @@ try {
                 VALUES (?, ?, ?, ?, ?, '', 0, 'Set Goal', 3, '', ?, ?)
             ");
             $ins->execute([(int) $club['clubId'], $title, $author, $user['uidUsers'], $coverUrl, $whereToBuy, $description]);
-            jsonResponse(['ok' => true, 'bookId' => (int) $conn->lastInsertId()]);
+            $newBookId = (int) $conn->lastInsertId();
+
+            sendClubDiscordEmbed($club, 'onBookSuggested', [
+                'title'       => '📚 New Book Nominated for Voting!',
+                'description' => "**{$title}** has been suggested for the next book vote.",
+                'color'       => 0x1eadf0,
+                'thumbnail'   => ['url' => $coverUrl],
+                'fields'      => [
+                    ['name' => 'Author', 'value' => $author, 'inline' => true],
+                    ['name' => 'Suggested By', 'value' => $user['displayName'], 'inline' => true],
+                ],
+            ]);
+
+            jsonResponse(['ok' => true, 'bookId' => $newBookId]);
         }
 
         case 'book_remove_suggestion': {
@@ -1360,22 +1948,69 @@ try {
                 $insOpt->execute([$pollId, $bid]);
             }
 
-            sendClubDiscordWebhook(
-                $club,
-                "**{$user['displayName']}** started a new book vote: **{$title}**! Voting is open for {$durationValue} {$durationUnit}."
+            $optTitlesStmt = $conn->prepare("
+                SELECT b.bookTitle, b.bookAuthor, b.coverArtURL
+                FROM bookPollOptions o
+                INNER JOIN books b ON o.bookId = b.bookId
+                WHERE o.pollId = ?
+            ");
+            $optTitlesStmt->execute([$pollId]);
+            $optRows = $optTitlesStmt->fetchAll(PDO::FETCH_ASSOC);
+            $nomineeLines = array_map(
+                fn($r) => "• **{$r['bookTitle']}** by {$r['bookAuthor']}",
+                $optRows
             );
+            $firstCover = !empty($optRows[0]['coverArtURL']) ? (string) $optRows[0]['coverArtURL'] : '';
+
+            createAutomatedPost(
+                $conn,
+                $clubId,
+                $user['uidUsers'],
+                'vote_started',
+                "{$user['displayName']} started a book vote: {$title}. Cast your vote below!",
+                $firstCover,
+                [
+                    'pollId'        => $pollId,
+                    'title'         => $title,
+                    'durationLabel' => "{$durationValue} {$durationUnit}",
+                    'startedBy'     => $user['displayName'],
+                ]
+            );
+
+            sendClubDiscordEmbed($club, 'onVoteStarted', [
+                'title'       => '🗳️ ' . $title,
+                'description' => "Voting is now open for **{$durationValue} {$durationUnit}**!\n\n" . implode("\n", $nomineeLines),
+                'color'       => 0x1eadf0,
+                'fields'      => [
+                    ['name' => 'Started By', 'value' => $user['displayName'], 'inline' => true],
+                    ['name' => 'Duration', 'value' => "{$durationValue} {$durationUnit}", 'inline' => true],
+                ],
+            ]);
 
             jsonResponse(['ok' => true, 'pollId' => $pollId]);
         }
 
         case 'book_poll_vote': {
             $user = requireAuth($conn);
-            $club = requireActiveClub($conn, $user);
-            finalizeExpiredPolls($conn, $club);
-            $clubId = (int) $club['clubId'];
             $body = getJsonBody();
             $pollId = (int) ($body['pollId'] ?? 0);
             $bookId = (int) ($body['bookId'] ?? 0);
+
+            // Look up the poll's club so members can vote from either the club stream or All-Clubs Feed
+            $pollClubStmt = $conn->prepare("SELECT c.* FROM bookPolls p INNER JOIN clubs c ON p.clubId = c.clubId WHERE p.pollId = ?");
+            $pollClubStmt->execute([$pollId]);
+            $pollClub = $pollClubStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$pollClub) {
+                jsonResponse(['ok' => false, 'error' => 'Vote not found.'], 404);
+            }
+            $clubId = (int) $pollClub['clubId'];
+            $memChk = $conn->prepare("SELECT 1 FROM clubMembers WHERE clubId = ? AND userId = ?");
+            $memChk->execute([$clubId, $user['idUsers']]);
+            if (!$memChk->fetchColumn()) {
+                jsonResponse(['ok' => false, 'error' => 'You must be a member of this club to vote.'], 403);
+            }
+
+            finalizeExpiredPolls($conn, $pollClub);
 
             $pollStmt = $conn->prepare("SELECT pollId FROM bookPolls WHERE pollId = ? AND clubId = ? AND status = 'open' AND endsAt > NOW()");
             $pollStmt->execute([$pollId, $clubId]);
@@ -1434,10 +2069,35 @@ try {
             $conn->prepare("UPDATE books SET readingStatus = 1 WHERE bookId = ? AND clubId = ?")
                 ->execute([$bookId, $clubId]);
 
-            $bStmt = $conn->prepare("SELECT bookTitle, bookAuthor FROM books WHERE bookId = ?");
+            $bStmt = $conn->prepare("SELECT bookTitle, bookAuthor, coverArtURL FROM books WHERE bookId = ?");
             $bStmt->execute([$bookId]);
             if ($bk = $bStmt->fetch(PDO::FETCH_ASSOC)) {
-                sendClubDiscordWebhook($club, "We are now reading **{$bk['bookTitle']}** by {$bk['bookAuthor']}!");
+                $coverUrl = $bk['coverArtURL'] ?: 'img/books.jpg';
+                createAutomatedPost(
+                    $conn,
+                    $clubId,
+                    $user['uidUsers'],
+                    'book_started',
+                    "Our new club read is {$bk['bookTitle']} by " . ($bk['bookAuthor'] ?: 'Unknown Author') . "!",
+                    $coverUrl,
+                    [
+                        'bookId'     => $bookId,
+                        'bookTitle'  => $bk['bookTitle'],
+                        'bookAuthor' => $bk['bookAuthor'] ?: 'Unknown Author',
+                        'coverUrl'   => $coverUrl,
+                        'startedBy'  => $user['displayName'],
+                    ]
+                );
+                sendClubDiscordEmbed($club, 'onNewBook', [
+                    'title'       => '📖 Now Reading a New Book!',
+                    'description' => "Our club has started reading **{$bk['bookTitle']}**!",
+                    'color'       => 0x0afb60,
+                    'thumbnail'   => ['url' => $bk['coverArtURL'] ?? ''],
+                    'fields'      => [
+                        ['name' => 'Author', 'value' => $bk['bookAuthor'] ?: 'Unknown', 'inline' => true],
+                        ['name' => 'Started By', 'value' => $user['displayName'], 'inline' => true],
+                    ],
+                ]);
             }
             jsonResponse(['ok' => true]);
         }
@@ -1450,22 +2110,64 @@ try {
             $bookId = (int) ($body['bookId'] ?? 0);
             $goalType = $body['goalType'] ?? 'custom';
             $goalValue = trim($body['goalValue'] ?? '');
+            $rawDueDate = trim((string) ($body['goalDueDate'] ?? ''));
+            $goalDueDate = preg_match('/^\d{4}-\d{2}-\d{2}$/', $rawDueDate) ? $rawDueDate : null;
 
             $pageNum = 0;
             $chapter = '';
             $custom = '';
             if ($goalType === 'page') {
                 $pageNum = (int) $goalValue;
+                $goalLabel = "Read to page {$pageNum}";
             } elseif ($goalType === 'chapter') {
                 $chapter = $goalValue;
+                $goalLabel = "Read to chapter {$chapter}";
             } else {
                 $custom = $goalValue !== '' ? $goalValue : 'Set Goal';
+                $goalLabel = $custom;
             }
 
-            $conn->prepare("UPDATE books SET pageNumber = ?, chapter = ?, customGoal = ? WHERE bookId = ? AND clubId = ?")
-                ->execute([$pageNum, $chapter, $custom, $bookId, $clubId]);
+            $conn->prepare("UPDATE books SET pageNumber = ?, chapter = ?, customGoal = ?, goalDueDate = ? WHERE bookId = ? AND clubId = ?")
+                ->execute([$pageNum, $chapter, $custom, $goalDueDate, $bookId, $clubId]);
 
-            sendClubDiscordWebhook($club, "{$user['displayName']} updated the reading goal to: **{$goalValue}**");
+            $bStmt = $conn->prepare("SELECT bookTitle, bookAuthor, coverArtURL FROM books WHERE bookId = ?");
+            $bStmt->execute([$bookId]);
+            $bk = $bStmt->fetch(PDO::FETCH_ASSOC) ?: [];
+            $coverUrl = !empty($bk['coverArtURL']) ? (string) $bk['coverArtURL'] : 'img/books.jpg';
+
+            createAutomatedPost(
+                $conn,
+                $clubId,
+                $user['uidUsers'],
+                'goal_updated',
+                "New reading goal for " . ($bk['bookTitle'] ?? 'our current book') . ": {$goalLabel}" . ($goalDueDate ? " (by {$goalDueDate})" : ''),
+                $coverUrl,
+                [
+                    'bookId'      => $bookId,
+                    'bookTitle'   => $bk['bookTitle'] ?? 'Current Book',
+                    'bookAuthor'  => $bk['bookAuthor'] ?? '',
+                    'coverUrl'    => $coverUrl,
+                    'goalLabel'   => $goalLabel,
+                    'goalDueDate' => $goalDueDate,
+                    'updatedBy'   => $user['displayName'],
+                ]
+            );
+
+            $fields = [
+                ['name' => 'Book', 'value' => $bk['bookTitle'] ?? 'Current Book', 'inline' => true],
+                ['name' => 'Updated By', 'value' => $user['displayName'], 'inline' => true],
+            ];
+            if ($goalDueDate) {
+                $fields[] = ['name' => 'Target Date', 'value' => $goalDueDate, 'inline' => true];
+            }
+
+            sendClubDiscordEmbed($club, 'onGoalUpdate', [
+                'title'       => '🎯 Reading Goal Updated!',
+                'description' => "**{$goalLabel}**",
+                'color'       => 0x1eadf0,
+                'thumbnail'   => ['url' => $bk['coverArtURL'] ?? ''],
+                'fields'      => $fields,
+            ]);
             jsonResponse(['ok' => true]);
         }
 
@@ -1541,32 +2243,295 @@ try {
             jsonResponse(['ok' => true]);
         }
 
+        // ==================== CALENDAR & MEETINGS ====================
+        case 'calendar_list': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            finalizeExpiredPolls($conn, $club);
+            $clubId = (int) $club['clubId'];
+            $isStaff = isClubStaff($conn, $user['idUsers'], $clubId);
+
+            $evtStmt = $conn->prepare("
+                SELECT e.*, u.uidUsers, u.firstName, u.lastName, u.displayPreference,
+                       (SELECT COUNT(*) FROM clubEventRsvps r WHERE r.eventId = e.eventId AND r.status = 'going') AS goingCount,
+                       (SELECT COUNT(*) FROM clubEventRsvps r WHERE r.eventId = e.eventId AND r.status = 'maybe') AS maybeCount,
+                       (SELECT r.status FROM clubEventRsvps r WHERE r.eventId = e.eventId AND r.userId = ? LIMIT 1) AS myRsvp
+                FROM clubEvents e
+                LEFT JOIN users u ON e.createdBy = u.idUsers
+                WHERE e.clubId = ?
+                ORDER BY e.startsAt ASC
+            ");
+            $evtStmt->execute([$user['idUsers'], $clubId]);
+            $events = array_map(function ($e) use ($user, $isStaff) {
+                return [
+                    'eventId'     => (int) $e['eventId'],
+                    'title'       => $e['title'],
+                    'eventType'   => $e['eventType'],
+                    'meetingMode' => $e['meetingMode'],
+                    'meetingUrl'  => $e['meetingUrl'],
+                    'location'    => $e['location'],
+                    'description' => $e['description'] ?? '',
+                    'startsAt'    => $e['startsAt'],
+                    'endsAt'      => $e['endsAt'],
+                    'creatorName' => formatDisplayName($e),
+                    'goingCount'  => (int) $e['goingCount'],
+                    'maybeCount'  => (int) $e['maybeCount'],
+                    'myRsvp'      => $e['myRsvp'] ?: null,
+                    'canDelete'   => ((int) $e['createdBy'] === $user['idUsers'] || $isStaff),
+                ];
+            }, $evtStmt->fetchAll(PDO::FETCH_ASSOC));
+
+            // Also surface Currently Reading book's goal due date
+            $goalStmt = $conn->prepare("
+                SELECT bookId, bookTitle, bookAuthor, pageNumber, chapter, customGoal, goalDueDate
+                FROM books
+                WHERE clubId = ? AND readingStatus = 1 AND goalDueDate IS NOT NULL
+            ");
+            $goalStmt->execute([$clubId]);
+            $readingGoals = array_map(function ($b) {
+                $goalText = ((int) $b['pageNumber'] > 0)
+                    ? "Read to page {$b['pageNumber']}"
+                    : ($b['chapter'] !== '' ? "Read to chapter {$b['chapter']}" : ($b['customGoal'] ?: 'Reading Goal'));
+                return [
+                    'bookId'      => (int) $b['bookId'],
+                    'bookTitle'   => $b['bookTitle'],
+                    'bookAuthor'  => $b['bookAuthor'],
+                    'goalText'    => $goalText,
+                    'goalDueDate' => $b['goalDueDate'],
+                ];
+            }, $goalStmt->fetchAll(PDO::FETCH_ASSOC));
+
+            // Also surface open book vote deadlines
+            $pollStmt = $conn->prepare("
+                SELECT pollId, title, endsAt
+                FROM bookPolls
+                WHERE clubId = ? AND status = 'open'
+                ORDER BY endsAt ASC
+            ");
+            $pollStmt->execute([$clubId]);
+            $pollDeadlines = array_map(function ($p) {
+                return [
+                    'pollId' => (int) $p['pollId'],
+                    'title'  => $p['title'],
+                    'endsAt' => $p['endsAt'],
+                ];
+            }, $pollStmt->fetchAll(PDO::FETCH_ASSOC));
+
+            jsonResponse([
+                'ok'            => true,
+                'isStaff'       => $isStaff,
+                'events'        => $events,
+                'readingGoals'  => $readingGoals,
+                'pollDeadlines' => $pollDeadlines,
+                'club'          => [
+                    'clubId'           => $clubId,
+                    'clubName'         => $club['clubName'],
+                    'discordInviteUrl' => $club['discordInviteUrl'] ?? '',
+                ],
+            ]);
+        }
+
+        case 'event_create': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            $body = getJsonBody();
+
+            $title = trim((string) ($body['title'] ?? ''));
+            $eventType = trim((string) ($body['eventType'] ?? 'meeting'));
+            if (!in_array($eventType, ['meeting', 'reading_goal', 'event'], true)) {
+                $eventType = 'meeting';
+            }
+            $meetingMode = trim((string) ($body['meetingMode'] ?? 'zoom'));
+            $allowedModes = ['zoom', 'google_meet', 'teams', 'discord', 'other_online', 'in_person', 'hybrid', 'none'];
+            if (!in_array($meetingMode, $allowedModes, true)) {
+                $meetingMode = 'none';
+            }
+            if ($eventType === 'reading_goal') {
+                $meetingMode = 'none';
+            }
+
+            $meetingUrl = normalizeHttpUrl((string) ($body['meetingUrl'] ?? ''));
+            $location = trim((string) ($body['location'] ?? ''));
+            $description = trim((string) ($body['description'] ?? ''));
+            $startsAtRaw = trim((string) ($body['startsAt'] ?? ''));
+            $endsAtRaw = trim((string) ($body['endsAt'] ?? ''));
+
+            if ($title === '') {
+                jsonResponse(['ok' => false, 'error' => 'Event title is required.'], 400);
+            }
+            $startTs = strtotime($startsAtRaw);
+            if ($startTs === false) {
+                jsonResponse(['ok' => false, 'error' => 'Please choose a valid start date and time.'], 400);
+            }
+            $startsAt = date('Y-m-d H:i:s', $startTs);
+            $endsAt = null;
+            if ($endsAtRaw !== '') {
+                $endTs = strtotime($endsAtRaw);
+                if ($endTs !== false && $endTs > $startTs) {
+                    $endsAt = date('Y-m-d H:i:s', $endTs);
+                }
+            }
+
+            $ins = $conn->prepare("
+                INSERT INTO clubEvents (clubId, createdBy, title, eventType, meetingMode, meetingUrl, location, description, startsAt, endsAt)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ");
+            $ins->execute([$clubId, $user['idUsers'], substr($title, 0, 255), $eventType, $meetingMode, $meetingUrl, substr($location, 0, 255), $description, $startsAt, $endsAt]);
+            $eventId = (int) $conn->lastInsertId();
+
+            // Auto-RSVP creator as going
+            if ($eventType !== 'reading_goal') {
+                $conn->prepare("INSERT IGNORE INTO clubEventRsvps (eventId, userId, status) VALUES (?, ?, 'going')")
+                    ->execute([$eventId, $user['idUsers']]);
+            }
+
+            $modeLabels = [
+                'zoom'         => 'Zoom',
+                'google_meet'  => 'Google Meet',
+                'teams'        => 'Microsoft Teams',
+                'discord'      => 'Discord',
+                'other_online' => 'Online Meeting',
+                'in_person'    => 'In-Person',
+                'hybrid'       => 'Hybrid (In-Person + Online)',
+                'none'         => 'Club Milestone',
+            ];
+            $fields = [
+                ['name' => 'When', 'value' => date('M j, Y \a\t g:i A', $startTs), 'inline' => true],
+                ['name' => 'Format', 'value' => $modeLabels[$meetingMode] ?? $meetingMode, 'inline' => true],
+            ];
+            if ($location !== '') {
+                $fields[] = ['name' => 'Location', 'value' => $location, 'inline' => false];
+            }
+            if ($meetingUrl !== '') {
+                $fields[] = ['name' => 'Meeting Link', 'value' => $meetingUrl, 'inline' => false];
+            }
+
+            createAutomatedPost(
+                $conn,
+                $clubId,
+                $user['uidUsers'],
+                'event_created',
+                "{$user['displayName']} scheduled {$title} for " . date('M j, Y \a\t g:i A', $startTs) . ".",
+                '',
+                [
+                    'eventId'     => $eventId,
+                    'title'       => $title,
+                    'eventType'   => $eventType,
+                    'meetingMode' => $meetingMode,
+                    'startsAt'    => $startsAt,
+                    'endsAt'      => $endsAt,
+                    'location'    => $location,
+                    'meetingUrl'  => $meetingUrl,
+                    'description' => $description,
+                    'createdBy'   => $user['displayName'],
+                ]
+            );
+
+            sendClubDiscordEmbed($club, 'onNewEvent', [
+                'title'       => '📅 Scheduled: ' . $title,
+                'description' => $description !== '' ? $description : "Scheduled by **{$user['displayName']}**.",
+                'color'       => $eventType === 'reading_goal' ? 0x0afb60 : 0x1eadf0,
+                'fields'      => $fields,
+            ]);
+
+            jsonResponse(['ok' => true, 'eventId' => $eventId]);
+        }
+
+        case 'event_rsvp': {
+            $user = requireAuth($conn);
+            $body = getJsonBody();
+            $eventId = (int) ($body['eventId'] ?? 0);
+            $status = (string) ($body['status'] ?? 'going');
+            if (!in_array($status, ['going', 'maybe', 'not_going'], true)) {
+                jsonResponse(['ok' => false, 'error' => 'Invalid RSVP status.'], 400);
+            }
+
+            // Look up the event's club so members can RSVP from either Calendar, Stream, or All-Clubs Feed
+            $chk = $conn->prepare("SELECT clubId FROM clubEvents WHERE eventId = ?");
+            $chk->execute([$eventId]);
+            $eventClubId = $chk->fetchColumn();
+            if ($eventClubId === false) {
+                jsonResponse(['ok' => false, 'error' => 'Event not found.'], 404);
+            }
+            $memChk = $conn->prepare("SELECT 1 FROM clubMembers WHERE clubId = ? AND userId = ?");
+            $memChk->execute([(int) $eventClubId, $user['idUsers']]);
+            if (!$memChk->fetchColumn()) {
+                jsonResponse(['ok' => false, 'error' => 'You must be a member of this club to RSVP.'], 403);
+            }
+
+            $conn->prepare("
+                INSERT INTO clubEventRsvps (eventId, userId, status)
+                VALUES (?, ?, ?)
+                ON DUPLICATE KEY UPDATE status = VALUES(status), updatedAt = CURRENT_TIMESTAMP
+            ")->execute([$eventId, $user['idUsers'], $status]);
+
+            jsonResponse(['ok' => true, 'status' => $status]);
+        }
+
+        case 'event_delete': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            $body = getJsonBody();
+            $eventId = (int) ($body['eventId'] ?? 0);
+
+            $stmt = $conn->prepare("SELECT createdBy FROM clubEvents WHERE eventId = ? AND clubId = ?");
+            $stmt->execute([$eventId, $clubId]);
+            $creatorId = $stmt->fetchColumn();
+            if ($creatorId === false) {
+                jsonResponse(['ok' => false, 'error' => 'Event not found.'], 404);
+            }
+            if ((int) $creatorId !== $user['idUsers'] && !isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Not authorized to delete this event.'], 403);
+            }
+
+            $conn->prepare("DELETE FROM clubEventRsvps WHERE eventId = ?")->execute([$eventId]);
+            $conn->prepare("DELETE FROM clubEvents WHERE eventId = ?")->execute([$eventId]);
+            jsonResponse(['ok' => true]);
+        }
+
         // ==================== DISCUSSION BOARD ====================
         case 'discussions_list': {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
             $clubId = (int) $club['clubId'];
+            $isStaff = isClubStaff($conn, $user['idUsers'], $clubId);
+            $sort = $_GET['sort'] ?? 'hot';
+
+            $orderBy = match ($sort) {
+                'new' => 't.isPinned DESC, t.createdAt DESC',
+                'top' => 't.isPinned DESC, score DESC, t.createdAt DESC',
+                default => 't.isPinned DESC, (score * 2 + replyCount) DESC, t.updatedAt DESC',
+            };
 
             $stmt = $conn->prepare("
                 SELECT t.*, u.firstName, u.lastName, u.displayPreference, u.profilepic,
-                       (SELECT COUNT(*) FROM discussionReplies r WHERE r.threadId = t.threadId) AS replyCount
+                       (SELECT COUNT(*) FROM discussionReplies r WHERE r.threadId = t.threadId) AS replyCount,
+                       (SELECT COALESCE(SUM(v.vote), 0) FROM discussionVotes v WHERE v.targetType = 'thread' AND v.targetId = t.threadId) AS score,
+                       (SELECT COALESCE(v2.vote, 0) FROM discussionVotes v2 WHERE v2.targetType = 'thread' AND v2.targetId = t.threadId AND v2.userId = ? LIMIT 1) AS myVote
                 FROM discussionThreads t
                 LEFT JOIN users u ON t.userId = u.idUsers
                 WHERE t.clubId = ?
-                ORDER BY t.isPinned DESC, t.updatedAt DESC
+                ORDER BY $orderBy
             ");
-            $stmt->execute([$clubId]);
+            $stmt->execute([$user['idUsers'], $clubId]);
             $threads = array_map(function ($t) use ($user) {
                 $t['threadId'] = (int) $t['threadId'];
                 $t['replyCount'] = (int) $t['replyCount'];
+                $t['score'] = (int) $t['score'];
+                $t['myVote'] = (int) ($t['myVote'] ?? 0);
                 $t['isPinned'] = (int) $t['isPinned'];
+                $t['flair'] = (string) ($t['flair'] ?? '');
                 $t['authorName'] = formatDisplayName($t);
                 $t['authorAvatar'] = normalizeAvatar($t['profilepic']);
                 $t['isOwner'] = ((int) $t['userId'] === $user['idUsers']);
+                $rawBody = trim((string) ($t['body'] ?? ''));
+                $t['bodyPreview'] = strlen($rawBody) > 180 ? substr($rawBody, 0, 177) . '...' : $rawBody;
                 return $t;
             }, $stmt->fetchAll(PDO::FETCH_ASSOC));
 
-            jsonResponse(['ok' => true, 'threads' => $threads]);
+            jsonResponse(['ok' => true, 'threads' => $threads, 'isStaff' => $isStaff]);
         }
 
         case 'discussion_create': {
@@ -1575,52 +2540,82 @@ try {
             $body = getJsonBody();
             $title = trim($body['title'] ?? '');
             $content = trim($body['body'] ?? '');
+            $flair = substr(trim((string) ($body['flair'] ?? '')), 0, 60);
             if ($title === '' || $content === '') {
                 jsonResponse(['ok' => false, 'error' => 'Title and discussion body are required.'], 400);
             }
             $ins = $conn->prepare("
-                INSERT INTO discussionThreads (clubId, userId, uidUsers, title, body)
-                VALUES (?, ?, ?, ?, ?)
+                INSERT INTO discussionThreads (clubId, userId, uidUsers, title, flair, body)
+                VALUES (?, ?, ?, ?, ?, ?)
             ");
-            $ins->execute([(int) $club['clubId'], $user['idUsers'], $user['uidUsers'], $title, $content]);
+            $ins->execute([(int) $club['clubId'], $user['idUsers'], $user['uidUsers'], $title, $flair, $content]);
             $threadId = (int) $conn->lastInsertId();
-            sendClubDiscordWebhook($club, "New discussion topic started by **{$user['displayName']}**: **{$title}**");
+
+            // Auto-upvote own thread like Reddit
+            $conn->prepare("INSERT IGNORE INTO discussionVotes (targetType, targetId, userId, vote) VALUES ('thread', ?, ?, 1)")
+                ->execute([$threadId, $user['idUsers']]);
+
+            sendClubDiscordEmbed($club, 'onNewDiscussion', [
+                'title'       => '💭 New Discussion: ' . $title,
+                'description' => strlen($content) > 300 ? substr($content, 0, 297) . '...' : $content,
+                'color'       => 0x1eadf0,
+                'fields'      => array_values(array_filter([
+                    ['name' => 'Started By', 'value' => $user['displayName'], 'inline' => true],
+                    $flair !== '' ? ['name' => 'Flair', 'value' => $flair, 'inline' => true] : null,
+                ])),
+            ]);
             jsonResponse(['ok' => true, 'threadId' => $threadId]);
         }
 
         case 'discussion_detail': {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            $isStaff = isClubStaff($conn, $user['idUsers'], $clubId);
             $threadId = (int) ($_GET['threadId'] ?? 0);
 
             $stmt = $conn->prepare("
-                SELECT t.*, u.firstName, u.lastName, u.displayPreference, u.profilepic
+                SELECT t.*, u.firstName, u.lastName, u.displayPreference, u.profilepic,
+                       (SELECT COALESCE(SUM(v.vote), 0) FROM discussionVotes v WHERE v.targetType = 'thread' AND v.targetId = t.threadId) AS score,
+                       (SELECT COALESCE(v2.vote, 0) FROM discussionVotes v2 WHERE v2.targetType = 'thread' AND v2.targetId = t.threadId AND v2.userId = ? LIMIT 1) AS myVote
                 FROM discussionThreads t
                 LEFT JOIN users u ON t.userId = u.idUsers
                 WHERE t.threadId = ? AND t.clubId = ?
             ");
-            $stmt->execute([$threadId, (int) $club['clubId']]);
+            $stmt->execute([$user['idUsers'], $threadId, $clubId]);
             $thread = $stmt->fetch(PDO::FETCH_ASSOC);
             if (!$thread) {
                 jsonResponse(['ok' => false, 'error' => 'Discussion thread not found.'], 404);
             }
             $thread['threadId'] = (int) $thread['threadId'];
+            $thread['score'] = (int) $thread['score'];
+            $thread['myVote'] = (int) ($thread['myVote'] ?? 0);
+            $thread['isPinned'] = (int) $thread['isPinned'];
+            $thread['flair'] = (string) ($thread['flair'] ?? '');
             $thread['authorName'] = formatDisplayName($thread);
             $thread['authorAvatar'] = normalizeAvatar($thread['profilepic']);
-            $thread['canDelete'] = ((int) $thread['userId'] === $user['idUsers'] || isClubStaff($conn, $user['idUsers'], (int) $club['clubId']));
+            $thread['canDelete'] = ((int) $thread['userId'] === $user['idUsers'] || $isStaff);
+            $thread['canPin'] = $isStaff;
 
             $repStmt = $conn->prepare("
-                SELECT r.*, u.firstName, u.lastName, u.displayPreference, u.profilepic
+                SELECT r.*, u.firstName, u.lastName, u.displayPreference, u.profilepic,
+                       (SELECT COALESCE(SUM(v.vote), 0) FROM discussionVotes v WHERE v.targetType = 'reply' AND v.targetId = r.replyId) AS score,
+                       (SELECT COALESCE(v2.vote, 0) FROM discussionVotes v2 WHERE v2.targetType = 'reply' AND v2.targetId = r.replyId AND v2.userId = ? LIMIT 1) AS myVote
                 FROM discussionReplies r
                 LEFT JOIN users u ON r.userId = u.idUsers
                 WHERE r.threadId = ?
                 ORDER BY r.replyId ASC
             ");
-            $repStmt->execute([$threadId]);
-            $replies = array_map(function ($r) {
+            $repStmt->execute([$user['idUsers'], $threadId]);
+            $replies = array_map(function ($r) use ($user, $isStaff) {
                 $r['replyId'] = (int) $r['replyId'];
-                $r['authorName'] = formatDisplayName($r);
-                $r['authorAvatar'] = normalizeAvatar($r['profilepic']);
+                $r['parentReplyId'] = $r['parentReplyId'] !== null ? (int) $r['parentReplyId'] : null;
+                $r['score'] = (int) $r['score'];
+                $r['myVote'] = (int) ($r['myVote'] ?? 0);
+                $r['isDeleted'] = ($r['body'] === '[deleted]');
+                $r['authorName'] = $r['isDeleted'] ? '[deleted]' : formatDisplayName($r);
+                $r['authorAvatar'] = $r['isDeleted'] ? 'img/pic.png' : normalizeAvatar($r['profilepic']);
+                $r['canDelete'] = !$r['isDeleted'] && ((int) $r['userId'] === $user['idUsers'] || $isStaff);
                 return $r;
             }, $repStmt->fetchAll(PDO::FETCH_ASSOC));
 
@@ -1632,6 +2627,9 @@ try {
             $club = requireActiveClub($conn, $user);
             $body = getJsonBody();
             $threadId = (int) ($body['threadId'] ?? 0);
+            $parentReplyId = isset($body['parentReplyId']) && $body['parentReplyId'] !== null && $body['parentReplyId'] !== ''
+                ? (int) $body['parentReplyId']
+                : null;
             $content = trim($body['body'] ?? '');
             if ($content === '') {
                 jsonResponse(['ok' => false, 'error' => 'Reply cannot be empty.'], 400);
@@ -1644,18 +2642,134 @@ try {
                 jsonResponse(['ok' => false, 'error' => 'Discussion thread not found.'], 404);
             }
 
-            $conn->prepare("INSERT INTO discussionReplies (threadId, userId, uidUsers, body) VALUES (?, ?, ?, ?)")
-                ->execute([$threadId, $user['idUsers'], $user['uidUsers'], $content]);
+            $notifyRecipient = $thread['uidUsers'];
+            $notifyMessage = ' replied to your discussion "' . $thread['title'] . '"';
+
+            if ($parentReplyId !== null) {
+                $pChk = $conn->prepare("SELECT replyId, uidUsers FROM discussionReplies WHERE replyId = ? AND threadId = ?");
+                $pChk->execute([$parentReplyId, $threadId]);
+                $parentRow = $pChk->fetch(PDO::FETCH_ASSOC);
+                if (!$parentRow) {
+                    jsonResponse(['ok' => false, 'error' => 'Parent comment not found.'], 404);
+                }
+                $notifyRecipient = $parentRow['uidUsers'];
+                $notifyMessage = ' replied to your comment in "' . $thread['title'] . '"';
+            }
+
+            $conn->prepare("INSERT INTO discussionReplies (threadId, parentReplyId, userId, uidUsers, body) VALUES (?, ?, ?, ?, ?)")
+                ->execute([$threadId, $parentReplyId, $user['idUsers'], $user['uidUsers'], $content]);
+            $newReplyId = (int) $conn->lastInsertId();
+
+            // Auto-upvote own reply like Reddit
+            $conn->prepare("INSERT IGNORE INTO discussionVotes (targetType, targetId, userId, vote) VALUES ('reply', ?, ?, 1)")
+                ->execute([$newReplyId, $user['idUsers']]);
+
             $conn->prepare("UPDATE discussionThreads SET updatedAt = NOW() WHERE threadId = ?")->execute([$threadId]);
 
-            if ($thread['uidUsers'] !== $user['uidUsers']) {
+            if ($notifyRecipient && $notifyRecipient !== $user['uidUsers']) {
                 $hash = bin2hex(random_bytes(8));
                 $conn->prepare("
                     INSERT INTO notifications (notiUser, notiRecever, notiMessage, notiAction, notiStatus, notiHash)
                     VALUES (?, ?, ?, ?, 1, ?)
-                ")->execute([$user['uidUsers'], $thread['uidUsers'], ' replied to your discussion "' . $thread['title'] . '"', '#/discussions/' . $threadId, $hash]);
+                ")->execute([$user['uidUsers'], $notifyRecipient, $notifyMessage, '#/discussions/' . $threadId, $hash]);
             }
 
+            jsonResponse(['ok' => true, 'replyId' => $newReplyId]);
+        }
+
+        case 'discussion_vote': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $body = getJsonBody();
+            $targetType = ($body['targetType'] ?? '') === 'reply' ? 'reply' : 'thread';
+            $targetId = (int) ($body['targetId'] ?? 0);
+            $vote = (int) ($body['vote'] ?? 0);
+            if (!in_array($vote, [1, -1], true) || $targetId <= 0) {
+                jsonResponse(['ok' => false, 'error' => 'Invalid vote.'], 400);
+            }
+
+            // Verify target belongs to active club
+            if ($targetType === 'thread') {
+                $vChk = $conn->prepare("SELECT threadId FROM discussionThreads WHERE threadId = ? AND clubId = ?");
+                $vChk->execute([$targetId, (int) $club['clubId']]);
+            } else {
+                $vChk = $conn->prepare("
+                    SELECT r.replyId FROM discussionReplies r
+                    INNER JOIN discussionThreads t ON r.threadId = t.threadId
+                    WHERE r.replyId = ? AND t.clubId = ?
+                ");
+                $vChk->execute([$targetId, (int) $club['clubId']]);
+            }
+            if (!$vChk->fetchColumn()) {
+                jsonResponse(['ok' => false, 'error' => 'Target not found in this club.'], 404);
+            }
+
+            $curStmt = $conn->prepare("SELECT voteId, vote FROM discussionVotes WHERE targetType = ? AND targetId = ? AND userId = ?");
+            $curStmt->execute([$targetType, $targetId, $user['idUsers']]);
+            $existing = $curStmt->fetch(PDO::FETCH_ASSOC);
+
+            $myVote = $vote;
+            if ($existing && (int) $existing['vote'] === $vote) {
+                // Toggle vote off
+                $conn->prepare("DELETE FROM discussionVotes WHERE voteId = ?")->execute([(int) $existing['voteId']]);
+                $myVote = 0;
+            } elseif ($existing) {
+                $conn->prepare("UPDATE discussionVotes SET vote = ? WHERE voteId = ?")->execute([$vote, (int) $existing['voteId']]);
+            } else {
+                $conn->prepare("INSERT INTO discussionVotes (targetType, targetId, userId, vote) VALUES (?, ?, ?, ?)")
+                    ->execute([$targetType, $targetId, $user['idUsers'], $vote]);
+            }
+
+            $scoreStmt = $conn->prepare("SELECT COALESCE(SUM(vote), 0) FROM discussionVotes WHERE targetType = ? AND targetId = ?");
+            $scoreStmt->execute([$targetType, $targetId]);
+            jsonResponse(['ok' => true, 'score' => (int) $scoreStmt->fetchColumn(), 'myVote' => $myVote]);
+        }
+
+        case 'discussion_pin': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            if (!isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only admins and moderators can pin topics.'], 403);
+            }
+            $body = getJsonBody();
+            $threadId = (int) ($body['threadId'] ?? 0);
+            $conn->prepare("UPDATE discussionThreads SET isPinned = IF(isPinned = 1, 0, 1) WHERE threadId = ? AND clubId = ?")
+                ->execute([$threadId, $clubId]);
+            jsonResponse(['ok' => true]);
+        }
+
+        case 'discussion_delete_reply': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            $body = getJsonBody();
+            $replyId = (int) ($body['replyId'] ?? 0);
+
+            $stmt = $conn->prepare("
+                SELECT r.replyId, r.userId, r.threadId
+                FROM discussionReplies r
+                INNER JOIN discussionThreads t ON r.threadId = t.threadId
+                WHERE r.replyId = ? AND t.clubId = ?
+            ");
+            $stmt->execute([$replyId, $clubId]);
+            $rep = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$rep) {
+                jsonResponse(['ok' => false, 'error' => 'Comment not found.'], 404);
+            }
+            if ((int) $rep['userId'] !== $user['idUsers'] && !isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Not authorized.'], 403);
+            }
+
+            // If this comment has child replies, preserve tree structure by marking as [deleted]
+            $childChk = $conn->prepare("SELECT COUNT(*) FROM discussionReplies WHERE parentReplyId = ?");
+            $childChk->execute([$replyId]);
+            if ((int) $childChk->fetchColumn() > 0) {
+                $conn->prepare("UPDATE discussionReplies SET body = '[deleted]' WHERE replyId = ?")->execute([$replyId]);
+            } else {
+                $conn->prepare("DELETE FROM discussionVotes WHERE targetType = 'reply' AND targetId = ?")->execute([$replyId]);
+                $conn->prepare("DELETE FROM discussionReplies WHERE replyId = ?")->execute([$replyId]);
+            }
             jsonResponse(['ok' => true]);
         }
 
@@ -1674,6 +2788,8 @@ try {
             if ((int) $ownerId !== $user['idUsers'] && !isClubStaff($conn, $user['idUsers'], (int) $club['clubId'])) {
                 jsonResponse(['ok' => false, 'error' => 'Not authorized.'], 403);
             }
+            $conn->prepare("DELETE FROM discussionVotes WHERE targetType = 'reply' AND targetId IN (SELECT replyId FROM discussionReplies WHERE threadId = ?)")->execute([$threadId]);
+            $conn->prepare("DELETE FROM discussionVotes WHERE targetType = 'thread' AND targetId = ?")->execute([$threadId]);
             $conn->prepare("DELETE FROM discussionReplies WHERE threadId = ?")->execute([$threadId]);
             $conn->prepare("DELETE FROM discussionThreads WHERE threadId = ?")->execute([$threadId]);
             jsonResponse(['ok' => true]);

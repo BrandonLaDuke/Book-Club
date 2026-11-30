@@ -52,6 +52,61 @@
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
   }
 
+  function formatDateTime(dt) {
+    if (!dt) return '';
+    const d = new Date(dt.replace(' ', 'T'));
+    if (isNaN(d.getTime())) return dt;
+    return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+  }
+
+  const MEETING_MODES = {
+    zoom: { label: 'Zoom', icon: 'videocam', needsUrl: true, needsLocation: false, placeholder: 'https://zoom.us/j/...' },
+    google_meet: { label: 'Google Meet', icon: 'video_call', needsUrl: true, needsLocation: false, placeholder: 'https://meet.google.com/...' },
+    teams: { label: 'Microsoft Teams', icon: 'groups_2', needsUrl: true, needsLocation: false, placeholder: 'https://teams.microsoft.com/l/meetup-join/...' },
+    discord: { label: 'Discord', icon: 'headset_mic', needsUrl: true, needsLocation: false, placeholder: 'https://discord.gg/...' },
+    other_online: { label: 'Other Online', icon: 'link', needsUrl: true, needsLocation: false, placeholder: 'https://...' },
+    in_person: { label: 'In-Person', icon: 'location_on', needsUrl: false, needsLocation: true, placeholder: '' },
+    hybrid: { label: 'Hybrid (In-Person + Online)', icon: 'diversity_3', needsUrl: true, needsLocation: true, placeholder: 'https://zoom.us/j/... or meet link' },
+    none: { label: 'Milestone', icon: 'flag', needsUrl: false, needsLocation: false, placeholder: '' },
+  };
+
+  function meetingModeLabel(mode) {
+    return (MEETING_MODES[mode] || MEETING_MODES.none).label;
+  }
+
+  function downloadIcsFile(ev, clubName) {
+    const pad = (n) => String(n).padStart(2, '0');
+    const toIcsUtc = (d) => `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`;
+    const start = new Date(ev.startsAt.replace(' ', 'T'));
+    const end = ev.endsAt ? new Date(ev.endsAt.replace(' ', 'T')) : new Date(start.getTime() + 60 * 60 * 1000);
+    const escIcs = (s) => String(s || '').replace(/\\/g, '\\\\').replace(/\n/g, '\\n').replace(/,/g, '\\,').replace(/;/g, '\\;');
+    const loc = ev.location || ev.meetingUrl || '';
+    const descParts = [];
+    if (ev.description) descParts.push(ev.description);
+    if (ev.meetingUrl) descParts.push(`Meeting Link: ${ev.meetingUrl}`);
+    const ics = [
+      'BEGIN:VCALENDAR',
+      'VERSION:2.0',
+      'PRODID:-//SpinelessBound//BookClub//EN',
+      'BEGIN:VEVENT',
+      `UID:club-event-${ev.eventId}@spinelessbound`,
+      `DTSTAMP:${toIcsUtc(new Date())}`,
+      `DTSTART:${toIcsUtc(start)}`,
+      `DTEND:${toIcsUtc(end)}`,
+      `SUMMARY:${escIcs(`${clubName}: ${ev.title}`)}`,
+      `LOCATION:${escIcs(loc)}`,
+      `DESCRIPTION:${escIcs(descParts.join('\n\n'))}`,
+      'END:VEVENT',
+      'END:VCALENDAR',
+    ].join('\r\n');
+    const blob = new Blob([ics], { type: 'text/calendar;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `${ev.title.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.ics`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
   const CLUB_ICON_PRESETS = [
     'auto_stories', 'menu_book', 'local_library', 'coffee',
     'nightlight', 'rocket_launch', 'favorite', 'bolt',
@@ -75,6 +130,62 @@
       return `<div class="${cls}"><img src="${esc(icon)}" alt="${esc(club?.clubName || 'Club')}"></div>`;
     }
     return `<div class="${cls}">${esc(clubInitials(club?.clubName || 'SB'))}</div>`;
+  }
+
+  async function hydrateDiscordCard(containerId) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    try {
+      const d = await api('club_discord_status');
+      if (!d.configured) {
+        el.classList.add('hidden');
+        return;
+      }
+      el.classList.remove('hidden');
+      const membersHtml = (d.onlineMembers || []).length > 0 ? `
+        <div>
+          <div style="font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-muted);margin-bottom:6px">Online Now</div>
+          <div class="discord-members-strip">
+            ${d.onlineMembers.map((m) => `
+              <div class="discord-member-chip">
+                <div class="discord-member-chip__avatar-wrap">
+                  <img src="${esc(m.avatarUrl || 'img/pic.png')}" alt="">
+                  <span class="discord-status-dot discord-status-dot--${esc(m.status)}"></span>
+                </div>
+                <span>${esc(m.username)}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      ` : '';
+
+      const channelsHtml = (d.channels || []).length > 0 ? `
+        <div class="discord-channels-list">
+          ${d.channels.map((ch) => `<span class="discord-channel-tag"><span class="material-icons-round" style="font-size:14px">volume_up</span>${esc(ch.name)}</span>`).join('')}
+        </div>
+      ` : '';
+
+      el.innerHTML = `
+        <div class="discord-card">
+          <div class="discord-card__head">
+            <div style="display:flex;align-items:center;gap:10px">
+              <span class="material-icons-round" style="color:var(--discord);font-size:26px">headset_mic</span>
+              <div>
+                <div style="font-weight:800;font-size:1rem">${esc(d.serverName)}</div>
+                <div style="font-size:0.78rem;color:var(--text-muted)">Club Discord Community</div>
+              </div>
+            </div>
+            ${d.widgetEnabled ? `<span class="discord-online-pill"><span class="discord-pulse"></span>${d.presenceCount} Online</span>` : ''}
+          </div>
+          ${membersHtml}
+          ${channelsHtml}
+          ${(!d.widgetEnabled && d.serverId) ? `<div style="font-size:0.78rem;color:var(--text-muted)">Tip: Enable <strong>Server Settings → Widget</strong> in Discord to show live online members here.</div>` : ''}
+          ${d.inviteUrl ? `<a href="${esc(d.inviteUrl)}" target="_blank" rel="noopener" class="btn-discord" style="align-self:flex-start"><span class="material-icons-round" style="font-size:18px">login</span>Join Discord Server</a>` : ''}
+        </div>
+      `;
+    } catch (_) {
+      el.classList.add('hidden');
+    }
   }
 
   function renderIconPickerHtml(currentIcon = '', clubName = 'Book Club', prefix = 'clubicon') {
@@ -283,12 +394,14 @@
           ${navLink('stream', 'dynamic_feed', 'Stream')}
           ${navLink('library', 'local_library', 'Library')}
           ${navLink('discussions', 'forum', 'Discussion Board')}
+          ${navLink('calendar', 'calendar_month', 'Calendar')}
           ${navLink('club', 'groups', 'Club Profile')}
         </div>
       ` : ''}
 
       <div class="nav-group">
         <div class="nav-group__label">Account</div>
+        ${state.userClubs.length > 0 ? navLink('feed', 'auto_awesome_motion', 'All Clubs Feed') : ''}
         ${navLink('clubs', 'explore', 'All Clubs')}
         ${navLink('notifications', 'notifications', 'Notifications', state.unreadNotifications)}
         ${navLink('profile', 'person', 'My Profile')}
@@ -314,7 +427,8 @@
         <div class="brand__title" style="font-size:1rem">${state.activeClub ? esc(state.activeClub.clubName) : 'Book Clubs'}</div>
       </div>
       <div style="display:flex;align-items:center;gap:8px">
-        ${state.userClubs.length > 1 ? `<select id="mobile-club-select" class="club-switcher-select" style="background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:5px 8px;max-width:150px">${clubOptions}</select>` : ''}
+        ${state.userClubs.length > 0 ? `<a href="#/feed" class="btn-icon ${view === 'feed' ? 'active' : ''}" title="All Clubs Feed" style="${view === 'feed' ? 'color:var(--accent-green)' : ''}"><span class="material-icons-round">auto_awesome_motion</span></a>` : ''}
+        ${state.userClubs.length > 1 ? `<select id="mobile-club-select" class="club-switcher-select" style="background:var(--surface-2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:5px 8px;max-width:140px">${clubOptions}</select>` : ''}
         <a href="#/profile"><img class="avatar avatar--sm" src="${esc(state.user.profilepic)}" alt=""></a>
       </div>
     `;
@@ -323,8 +437,8 @@
       <a href="#/stream" class="${view === 'stream' ? 'active' : ''}"><span class="material-icons-round">dynamic_feed</span>Stream</a>
       <a href="#/library" class="${view === 'library' ? 'active' : ''}"><span class="material-icons-round">local_library</span>Library</a>
       <a href="#/discussions" class="${view === 'discussions' ? 'active' : ''}"><span class="material-icons-round">forum</span>Board</a>
+      <a href="#/calendar" class="${view === 'calendar' ? 'active' : ''}"><span class="material-icons-round">calendar_month</span>Calendar</a>
       <a href="#/club" class="${view === 'club' ? 'active' : ''}"><span class="material-icons-round">groups</span>Club</a>
-      <a href="#/clubs" class="${view === 'clubs' ? 'active' : ''}"><span class="material-icons-round">explore</span>Clubs</a>
     `;
 
     const handleSwitch = async (e) => {
@@ -575,8 +689,377 @@
     };
   }
 
+  function renderStreamPostCard(p, { showClubPill = false } = {}) {
+    const type = p.postType || 'user';
+    const isAuto = type !== 'user';
+    const meta = p.postMeta || {};
+
+    const clubBarHtml = showClubPill ? `
+      <div class="feed-club-bar">
+        <button type="button" class="feed-club-pill jump-club-btn" data-club-id="${p.clubId}">
+          ${renderClubIcon({ clubName: p.clubName, clubIcon: p.clubIcon }, 'xs')}
+          <span>${esc(p.clubName || 'Book Club')}</span>
+          <span class="material-icons-round" style="font-size:15px;color:var(--text-muted)">arrow_forward</span>
+        </button>
+        <span class="post-card__time">${formatDate(p.timeStamp)}</span>
+      </div>
+    ` : '';
+
+    const actionsAndCommentsHtml = `
+      <div class="post-card__actions">
+        <button class="like-btn ${p.likedByMe ? 'liked' : ''}" data-id="${p.postId}">
+          <span class="material-icons-round" style="font-size:18px">thumb_up</span>
+          <span class="like-count">${p.likeCount}</span>
+        </button>
+        <span style="font-size:0.84rem;color:var(--text-muted)">${p.comments.length} ${p.comments.length === 1 ? 'comment' : 'comments'}</span>
+      </div>
+
+      <div class="comments-box">
+        ${p.comments.map((c) => `
+          <div class="comment-item">
+            <img class="avatar avatar--sm" src="${esc(c.authorAvatar)}" alt="" onclick="window.location.hash='#/profile/${esc(c.uidUsers)}'" style="cursor:pointer">
+            <div>
+              <strong style="font-size:0.84rem;cursor:pointer" onclick="window.location.hash='#/profile/${esc(c.uidUsers)}'">${esc(c.authorName)}</strong>
+              <div style="font-size:0.88rem">${esc(c.commentText)}</div>
+            </div>
+          </div>
+        `).join('')}
+        <form class="comment-form" data-id="${p.postId}">
+          <input type="text" name="commentText" placeholder="Write a comment..." required>
+          <button type="submit" class="btn-secondary">Send</button>
+        </form>
+      </div>
+    `;
+
+    if (!isAuto) {
+      return `
+        <article class="card post-card" data-post-id="${p.postId}">
+          ${clubBarHtml}
+          <div class="post-card__head">
+            <img class="avatar" src="${esc(p.authorAvatar)}" alt="" onclick="window.location.hash='#/profile/${esc(p.uidUsers)}'" style="cursor:pointer">
+            <div style="flex:1">
+              <div class="post-card__author" onclick="window.location.hash='#/profile/${esc(p.uidUsers)}'">${esc(p.authorName)}</div>
+              ${!showClubPill ? `<div class="post-card__time">${formatDate(p.timeStamp)}</div>` : ''}
+            </div>
+            ${p.isOwner ? `
+              <button class="btn-icon edit-post-btn" data-id="${p.postId}" data-text="${esc(p.postText)}" title="Edit"><span class="material-icons-round">edit</span></button>
+              <button class="btn-icon delete-post-btn" data-id="${p.postId}" title="Delete"><span class="material-icons-round">delete</span></button>
+            ` : ''}
+          </div>
+          ${p.postText ? `<p class="post-card__body">${esc(p.postText)}</p>` : ''}
+          ${p.postImg ? `<img class="post-card__img" src="${esc(p.postImg)}" alt="">` : ''}
+          ${actionsAndCommentsHtml}
+        </article>
+      `;
+    }
+
+    // Automated post header badge config
+    const tagMap = {
+      member_joined: { icon: 'person_add', label: 'New Member Joined', tone: '' },
+      book_started:  { icon: 'menu_book', label: 'New Book Chosen', tone: '' },
+      vote_started:  {
+        icon: 'how_to_vote',
+        label: p.livePoll && p.livePoll.status === 'closed' ? 'Book Vote Closed' : 'Book Vote Open',
+        tone: p.livePoll && p.livePoll.status === 'closed' ? 'auto-post-tag--cyan' : '',
+      },
+      vote_ended:    { icon: 'emoji_events', label: 'Vote Winner', tone: '' },
+      event_created: { icon: 'event', label: 'New Event Scheduled', tone: 'auto-post-tag--cyan' },
+      goal_updated:  { icon: 'flag', label: 'Reading Goal Updated', tone: 'auto-post-tag--cyan' },
+    };
+    const tag = tagMap[type] || { icon: 'auto_awesome', label: 'Club Update', tone: 'auto-post-tag--cyan' };
+
+    let dynamicBodyHtml = '';
+
+    if (type === 'member_joined') {
+      const jUid = meta.joinedUid || p.uidUsers || '';
+      const jName = meta.joinedName || p.authorName || 'A new member';
+      const jAvatar = meta.joinedAvatar || p.postImg || p.authorAvatar || 'img/pic.png';
+      dynamicBodyHtml = `
+        <div class="auto-welcome-feature">
+          <img class="auto-welcome-feature__avatar" src="${esc(jAvatar)}" alt="${esc(jName)}" onclick="window.location.hash='#/profile/${esc(jUid)}'">
+          <div style="flex:1;min-width:0">
+            <div style="font-size:1.05rem;font-weight:800;margin-bottom:4px">Welcome, ${esc(jName)}!</div>
+            <div style="font-size:0.88rem;color:var(--text-muted);margin-bottom:10px">Joined <strong>${esc(p.clubName || 'the club')}</strong>. Drop a quick hello below!</div>
+            ${jUid ? `<a href="#/profile/${esc(jUid)}" class="btn-secondary" style="padding:6px 12px;font-size:0.8rem">View Profile</a>` : ''}
+          </div>
+        </div>
+      `;
+    } else if (type === 'book_started') {
+      const cover = meta.coverUrl || p.postImg || 'img/books.jpg';
+      const bookId = Number(meta.bookId || 0);
+      dynamicBodyHtml = `
+        <div class="auto-book-feature">
+          <img class="auto-book-feature__cover ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}" src="${esc(cover)}" alt="${esc(meta.bookTitle || 'Book cover')}">
+          <div class="auto-book-feature__body">
+            <span class="badge badge--active" style="margin-bottom:6px">Now Reading</span>
+            <h4 class="auto-book-feature__title ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}">${esc(meta.bookTitle || 'New Club Read')}</h4>
+            ${meta.bookAuthor ? `<div style="font-size:0.86rem;color:var(--text-muted);margin-bottom:6px">by ${esc(meta.bookAuthor)}</div>` : ''}
+            ${meta.startedBy ? `<div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:10px">Started by ${esc(meta.startedBy)}</div>` : ''}
+            ${bookId ? `<button type="button" class="btn-gradient open-book-btn" data-id="${bookId}" style="padding:6px 14px;font-size:0.8rem">View Book &amp; Reviews</button>` : ''}
+          </div>
+        </div>
+      `;
+    } else if (type === 'vote_ended') {
+      const cover = meta.coverUrl || p.postImg || 'img/books.jpg';
+      const bookId = Number(meta.bookId || 0);
+      const votes = Number(meta.voteCount || 0);
+      dynamicBodyHtml = `
+        <div class="auto-book-feature auto-book-feature--winner">
+          <img class="auto-book-feature__cover ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}" src="${esc(cover)}" alt="${esc(meta.bookTitle || 'Winner')}">
+          <div class="auto-book-feature__body">
+            <span class="badge badge--active" style="margin-bottom:6px">Added to Reading Queue</span>
+            <h4 class="auto-book-feature__title ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}">${esc(meta.bookTitle || 'Winning Book')}</h4>
+            ${meta.bookAuthor ? `<div style="font-size:0.86rem;color:var(--text-muted);margin-bottom:6px">by ${esc(meta.bookAuthor)}</div>` : ''}
+            <div style="font-size:0.84rem;margin-bottom:10px">Won the club vote with <strong>${votes} ${votes === 1 ? 'vote' : 'votes'}</strong>!</div>
+            ${bookId ? `<button type="button" class="btn-secondary open-book-btn" data-id="${bookId}" style="padding:6px 12px;font-size:0.8rem">Book Details</button>` : ''}
+          </div>
+        </div>
+      `;
+    } else if (type === 'goal_updated') {
+      const cover = meta.coverUrl || p.postImg || 'img/books.jpg';
+      const bookId = Number(meta.bookId || 0);
+      dynamicBodyHtml = `
+        <div class="auto-book-feature">
+          <img class="auto-book-feature__cover ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}" src="${esc(cover)}" alt="${esc(meta.bookTitle || 'Book cover')}">
+          <div class="auto-book-feature__body">
+            <span class="badge badge--public" style="margin-bottom:6px">New Reading Goal</span>
+            <div style="font-size:1.04rem;font-weight:800;margin-bottom:4px">${esc(meta.goalLabel || p.postText)}</div>
+            <div style="font-size:0.85rem;color:var(--text-muted);margin-bottom:6px">Book: <strong>${esc(meta.bookTitle || 'Current Read')}</strong></div>
+            ${meta.goalDueDate ? `<div style="font-size:0.82rem;color:var(--accent-green);font-weight:700;margin-bottom:6px"><span class="material-icons-round" style="font-size:15px;vertical-align:middle">event</span> Target Date: ${esc(meta.goalDueDate)}</div>` : ''}
+            ${meta.updatedBy ? `<div style="font-size:0.78rem;color:var(--text-muted)">Updated by ${esc(meta.updatedBy)}</div>` : ''}
+          </div>
+        </div>
+      `;
+    } else if (type === 'vote_started') {
+      const lp = p.livePoll;
+      if (lp && lp.options && lp.options.length > 0) {
+        const isOpen = lp.status === 'open' && lp.remainingSeconds > 0;
+        dynamicBodyHtml = `
+          <div class="auto-poll-box">
+            <div class="auto-poll-box__head">
+              <div>
+                <div style="font-weight:800;font-size:1.02rem">${esc(lp.title)}</div>
+                <div style="font-size:0.8rem;color:var(--text-muted)">
+                  ${lp.totalVotes} ${lp.totalVotes === 1 ? 'vote' : 'votes'} cast${isOpen ? ' · Cast or change your vote right here!' : ' · Final results'}
+                </div>
+              </div>
+              ${isOpen
+                ? `<div class="poll-countdown"><span class="material-icons-round" style="font-size:16px">timer</span><span class="stream-poll-countdown" data-poll-id="${lp.pollId}" data-remaining="${lp.remainingSeconds}">${formatCountdown(lp.remainingSeconds)}</span></div>`
+                : `<span class="badge badge--public">Voting Closed</span>`}
+            </div>
+            <div class="auto-poll-options">
+              ${lp.options.map((o) => {
+                const pct = lp.totalVotes > 0 ? Math.round((o.voteCount / lp.totalVotes) * 100) : 0;
+                const isVoted = lp.myVoteBookId === o.bookId;
+                const isWinner = !isOpen && lp.winnerBookId === o.bookId;
+                return `
+                  <div class="auto-poll-option ${isVoted ? 'voted' : ''} ${isWinner ? 'winner' : ''}">
+                    <img src="${esc(o.coverArtURL || 'img/books.jpg')}" class="open-book-btn" data-id="${o.bookId}" alt="${esc(o.bookTitle)}">
+                    <div class="poll-option__main">
+                      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
+                        <div style="font-weight:700;font-size:0.92rem;cursor:pointer" class="open-book-btn" data-id="${o.bookId}">${esc(o.bookTitle)}</div>
+                        <div style="font-size:0.78rem;font-weight:700;color:var(--accent-cyan)">${o.voteCount} ${o.voteCount === 1 ? 'vote' : 'votes'} (${pct}%)</div>
+                      </div>
+                      <div style="font-size:0.78rem;color:var(--text-muted)">by ${esc(o.bookAuthor)}</div>
+                      <div class="poll-bar-track"><div class="poll-bar-fill" style="width:${pct}%"></div></div>
+                    </div>
+                    ${isOpen ? `
+                      <button type="button" class="${isVoted ? 'btn-gradient' : 'btn-secondary'} stream-poll-vote-btn" data-poll-id="${lp.pollId}" data-book-id="${o.bookId}" style="padding:7px 13px;font-size:0.8rem;flex-shrink:0">
+                        ${isVoted ? 'Voted ✓' : 'Vote'}
+                      </button>
+                    ` : (isWinner ? `<span class="badge badge--active" style="flex-shrink:0">Winner</span>` : '')}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      } else {
+        dynamicBodyHtml = `<p class="post-card__body">${esc(p.postText)}</p>`;
+      }
+    } else if (type === 'event_created') {
+      const ev = p.liveEvent || meta;
+      const isLive = !!p.liveEvent;
+      const dt = ev.startsAt ? new Date(String(ev.startsAt).replace(' ', 'T')) : null;
+      const monthStr = dt && !isNaN(dt.getTime()) ? dt.toLocaleDateString(undefined, { month: 'short' }) : 'EVT';
+      const dayStr = dt && !isNaN(dt.getTime()) ? dt.getDate() : '--';
+      const modeInfo = MEETING_MODES[ev.meetingMode] || MEETING_MODES.none;
+      const mapUrl = ev.location ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev.location)}` : '';
+      dynamicBodyHtml = `
+        <div class="auto-event-box">
+          <div class="auto-event-date">
+            <div class="auto-event-date__month">${esc(monthStr)}</div>
+            <div class="auto-event-date__day">${esc(dayStr)}</div>
+          </div>
+          <div style="flex:1;min-width:0">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:4px">
+              <div style="font-weight:800;font-size:1.02rem">${esc(ev.title || 'Club Event')}</div>
+              ${ev.meetingMode && ev.meetingMode !== 'none' ? `<span class="meeting-mode-badge"><span class="material-icons-round" style="font-size:14px">${modeInfo.icon}</span>${esc(modeInfo.label)}</span>` : ''}
+            </div>
+            <div style="font-size:0.83rem;color:var(--text-muted);margin-bottom:6px">${formatDateTime(ev.startsAt)}</div>
+            ${ev.location ? `<div style="font-size:0.83rem;margin-bottom:6px"><span class="material-icons-round" style="font-size:15px;vertical-align:middle;color:var(--accent-green)">location_on</span> ${esc(ev.location)}</div>` : ''}
+            ${ev.description ? `<p style="font-size:0.86rem;color:var(--text-muted);margin:0 0 10px;white-space:pre-wrap">${esc(ev.description)}</p>` : ''}
+            ${!isLive ? `<div style="font-size:0.8rem;color:var(--text-muted);font-style:italic">This event has been removed from the calendar.</div>` : `
+              <div style="display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px">
+                ${ev.eventType !== 'reading_goal' ? `
+                  <button type="button" class="rsvp-btn stream-rsvp-btn ${ev.myRsvp === 'going' ? 'active-going' : ''}" data-event-id="${ev.eventId}" data-status="going">
+                    <span class="material-icons-round" style="font-size:16px">check_circle</span>Going (${ev.goingCount})
+                  </button>
+                  <button type="button" class="rsvp-btn stream-rsvp-btn ${ev.myRsvp === 'maybe' ? 'active-maybe' : ''}" data-event-id="${ev.eventId}" data-status="maybe">
+                    <span class="material-icons-round" style="font-size:16px">help</span>Maybe (${ev.maybeCount})
+                  </button>
+                ` : ''}
+                ${ev.meetingUrl ? `<a href="${esc(ev.meetingUrl)}" target="_blank" rel="noopener" class="btn-gradient" style="padding:6px 12px;font-size:0.8rem">Join ${esc(modeInfo.label)}</a>` : ''}
+                ${mapUrl ? `<a href="${esc(mapUrl)}" target="_blank" rel="noopener" class="btn-secondary" style="padding:6px 12px;font-size:0.8rem">Open Map</a>` : ''}
+              </div>
+            `}
+          </div>
+        </div>
+      `;
+    } else {
+      dynamicBodyHtml = `<p class="post-card__body">${esc(p.postText)}</p>${p.postImg ? `<img class="post-card__img" src="${esc(p.postImg)}" alt="">` : ''}`;
+    }
+
+    return `
+      <article class="card post-card auto-post-card auto-post-card--${esc(type)}" data-post-id="${p.postId}">
+        ${clubBarHtml}
+        <div class="auto-post-head">
+          <span class="auto-post-tag ${tag.tone}">
+            <span class="material-icons-round">${tag.icon}</span>
+            ${esc(tag.label)}
+          </span>
+          <div style="display:flex;align-items:center;gap:8px">
+            ${!showClubPill ? `<span class="post-card__time">${formatDate(p.timeStamp)}</span>` : ''}
+            ${p.canDelete ? `<button class="btn-icon delete-post-btn" data-id="${p.postId}" title="Delete automated post"><span class="material-icons-round">delete</span></button>` : ''}
+          </div>
+        </div>
+        ${dynamicBodyHtml}
+        ${actionsAndCommentsHtml}
+      </article>
+    `;
+  }
+
+  function bindStreamPostActions(container, reloadFn) {
+    container.querySelectorAll('.like-btn').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await api('post_toggle_like', { method: 'POST', body: { postId: Number(btn.dataset.id) } });
+          btn.classList.toggle('liked', res.liked);
+          btn.querySelector('.like-count').textContent = res.likeCount;
+        } catch (err) { toast(err.message, true); }
+      };
+    });
+
+    container.querySelectorAll('.comment-form').forEach((form) => {
+      form.onsubmit = async (e) => {
+        e.preventDefault();
+        const text = form.querySelector('input').value.trim();
+        if (!text) return;
+        try {
+          await api('post_comment', { method: 'POST', body: { postId: Number(form.dataset.id), commentText: text } });
+          reloadFn();
+        } catch (err) { toast(err.message, true); }
+      };
+    });
+
+    container.querySelectorAll('.delete-post-btn').forEach((btn) => {
+      btn.onclick = async () => {
+        if (!confirm('Delete this post?')) return;
+        try {
+          await api('post_delete', { method: 'POST', body: { postId: Number(btn.dataset.id) } });
+          toast('Post deleted');
+          reloadFn();
+        } catch (err) { toast(err.message, true); }
+      };
+    });
+
+    container.querySelectorAll('.edit-post-btn').forEach((btn) => {
+      btn.onclick = () => {
+        openModal('Edit Post', `
+          <form id="edit-post-form" class="form-stack">
+            <div class="field"><textarea name="postText" rows="4" required>${esc(btn.dataset.text)}</textarea></div>
+            <button type="submit" class="btn-gradient">Save Changes</button>
+          </form>
+        `, (close) => {
+          document.getElementById('edit-post-form').onsubmit = async (e) => {
+            e.preventDefault();
+            const txt = new FormData(e.target).get('postText');
+            await api('post_edit', { method: 'POST', body: { postId: Number(btn.dataset.id), postText: txt } });
+            close();
+            toast('Post updated');
+            reloadFn();
+          };
+        });
+      };
+    });
+
+    container.querySelectorAll('.stream-poll-vote-btn').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api('book_poll_vote', {
+            method: 'POST',
+            body: { pollId: Number(btn.dataset.pollId), bookId: Number(btn.dataset.bookId) },
+          });
+          toast('Vote recorded!');
+          reloadFn();
+        } catch (err) { toast(err.message, true); }
+      };
+    });
+
+    container.querySelectorAll('.stream-rsvp-btn').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          await api('event_rsvp', {
+            method: 'POST',
+            body: { eventId: Number(btn.dataset.eventId), status: btn.dataset.status },
+          });
+          toast(`RSVP updated to ${btn.dataset.status === 'going' ? 'Going' : 'Maybe'}!`);
+          reloadFn();
+        } catch (err) { toast(err.message, true); }
+      };
+    });
+
+    container.querySelectorAll('.open-book-btn').forEach((el) => {
+      const bid = Number(el.dataset.id);
+      if (bid > 0) {
+        el.onclick = () => openBookDetailModal(bid);
+      }
+    });
+
+    container.querySelectorAll('.jump-club-btn').forEach((btn) => {
+      btn.onclick = async () => {
+        const cid = Number(btn.dataset.clubId);
+        try {
+          const data = await api('club_switch', { method: 'POST', body: { clubId: cid } });
+          applyBootstrap(data);
+          navigate('#/stream');
+        } catch (err) { toast(err.message, true); }
+      };
+    });
+
+    // Tick any active inline poll countdowns
+    const countdownEls = Array.from(container.querySelectorAll('.stream-poll-countdown'));
+    if (countdownEls.length > 0) {
+      clearActiveTimers();
+      activePollTimer = setInterval(() => {
+        let shouldReload = false;
+        countdownEls.forEach((el) => {
+          const next = Math.max(0, Number(el.dataset.remaining || 0) - 1);
+          el.dataset.remaining = String(next);
+          el.textContent = formatCountdown(next);
+          if (next === 0) shouldReload = true;
+        });
+        if (shouldReload) {
+          clearActiveTimers();
+          reloadFn();
+        }
+      }, 1000);
+    }
+  }
+
   async function renderStreamView() {
     if (!state.activeClub) return navigate('#/clubs');
+    clearActiveTimers();
     $app.innerHTML = `<div class="empty-state">Loading stream...</div>`;
     const data = await api('stream_list');
     const cur = data.currentlyReading;
@@ -591,7 +1074,7 @@
       <div class="page-header">
         <div>
           <h2 class="page-title">${esc(club.clubName)} Stream</h2>
-          <p class="page-subtitle">Share reading updates, quotes, and moments with your club.</p>
+          <p class="page-subtitle">Share reading updates, vote on books, RSVP to events, and catch club milestones.</p>
         </div>
         ${club.discordInviteUrl ? `<a href="${esc(club.discordInviteUrl)}" target="_blank" rel="noopener" class="btn-discord"><span class="material-icons-round">headset_mic</span>Join Club Discord</a>` : ''}
       </div>
@@ -607,46 +1090,7 @@
             </form>
           </div>
 
-          ${data.posts.length === 0 ? `<div class="card empty-state">No posts in this club yet. Start the conversation above!</div>` : data.posts.map((p) => `
-            <article class="card post-card" data-post-id="${p.postId}">
-              <div class="post-card__head">
-                <img class="avatar" src="${esc(p.authorAvatar)}" alt="" onclick="window.location.hash='#/profile/${esc(p.uidUsers)}'" style="cursor:pointer">
-                <div style="flex:1">
-                  <div class="post-card__author" onclick="window.location.hash='#/profile/${esc(p.uidUsers)}'">${esc(p.authorName)}</div>
-                  <div class="post-card__time">${formatDate(p.timeStamp)}</div>
-                </div>
-                ${p.isOwner ? `
-                  <button class="btn-icon edit-post-btn" data-id="${p.postId}" data-text="${esc(p.postText)}" title="Edit"><span class="material-icons-round">edit</span></button>
-                  <button class="btn-icon delete-post-btn" data-id="${p.postId}" title="Delete"><span class="material-icons-round">delete</span></button>
-                ` : ''}
-              </div>
-              ${p.postText ? `<p class="post-card__body">${esc(p.postText)}</p>` : ''}
-              ${p.postImg ? `<img class="post-card__img" src="${esc(p.postImg)}" alt="">` : ''}
-              <div class="post-card__actions">
-                <button class="like-btn ${p.likedByMe ? 'liked' : ''}" data-id="${p.postId}">
-                  <span class="material-icons-round" style="font-size:18px">thumb_up</span>
-                  <span class="like-count">${p.likeCount}</span>
-                </button>
-                <span style="font-size:0.84rem;color:var(--text-muted)">${p.comments.length} ${p.comments.length === 1 ? 'comment' : 'comments'}</span>
-              </div>
-
-              <div class="comments-box">
-                ${p.comments.map((c) => `
-                  <div class="comment-item">
-                    <img class="avatar avatar--sm" src="${esc(c.authorAvatar)}" alt="">
-                    <div>
-                      <strong style="font-size:0.84rem">${esc(c.authorName)}</strong>
-                      <div style="font-size:0.88rem">${esc(c.commentText)}</div>
-                    </div>
-                  </div>
-                `).join('')}
-                <form class="comment-form" data-id="${p.postId}">
-                  <input type="text" name="commentText" placeholder="Write a comment..." required>
-                  <button type="submit" class="btn-secondary">Send</button>
-                </form>
-              </div>
-            </article>
-          `).join('')}
+          ${data.posts.length === 0 ? `<div class="card empty-state">No posts in this club yet. Start the conversation above!</div>` : data.posts.map((p) => renderStreamPostCard(p, { showClubPill: false })).join('')}
         </div>
 
         <div class="stream-col">
@@ -654,9 +1098,9 @@
             <span class="badge badge--active" style="margin-bottom:10px">Currently Reading</span>
             ${cur ? `
               <div style="display:flex;gap:14px;align-items:center">
-                <img src="${esc(cur.coverArtURL || 'img/books.jpg')}" style="width:74px;height:110px;object-fit:cover;border-radius:8px" alt="">
+                <img src="${esc(cur.coverArtURL || 'img/books.jpg')}" class="open-book-btn" data-id="${cur.bookId}" style="width:74px;height:110px;object-fit:cover;border-radius:8px;cursor:pointer" alt="">
                 <div>
-                  <h4 style="margin:0 0 4px">${esc(cur.bookTitle)}</h4>
+                  <h4 style="margin:0 0 4px;cursor:pointer" class="open-book-btn" data-id="${cur.bookId}">${esc(cur.bookTitle)}</h4>
                   <div style="font-size:0.84rem;color:var(--text-muted);margin-bottom:8px">by ${esc(cur.bookAuthor)}</div>
                   <div style="font-size:0.84rem"><strong>Goal:</strong> ${esc(goalText)}</div>
                 </div>
@@ -671,23 +1115,36 @@
             <div class="card">
               <span class="badge badge--public" style="margin-bottom:10px">Up Next</span>
               <div style="display:flex;gap:12px;align-items:center">
-                <img src="${esc(next.coverArtURL || 'img/books.jpg')}" style="width:56px;height:84px;object-fit:cover;border-radius:6px" alt="">
+                <img src="${esc(next.coverArtURL || 'img/books.jpg')}" class="open-book-btn" data-id="${next.bookId}" style="width:56px;height:84px;object-fit:cover;border-radius:6px;cursor:pointer" alt="">
                 <div>
-                  <div style="font-weight:700">${esc(next.bookTitle)}</div>
+                  <div style="font-weight:700;cursor:pointer" class="open-book-btn" data-id="${next.bookId}">${esc(next.bookTitle)}</div>
                   <div style="font-size:0.82rem;color:var(--text-muted)">by ${esc(next.bookAuthor)}</div>
                 </div>
               </div>
             </div>
           ` : ''}
 
-          ${club.discordServerId ? `
-            <div class="card" style="padding:0;overflow:hidden">
-              <iframe src="https://discord.com/widget?id=${encodeURIComponent(club.discordServerId)}&theme=dark" width="100%" height="360" allowtransparency="true" frameborder="0" sandbox="allow-popups allow-popups-to-escape-sandbox allow-same-origin allow-scripts"></iframe>
+          ${data.nextEvent ? `
+            <div class="card">
+              <span class="badge badge--public" style="margin-bottom:8px">Upcoming ${data.nextEvent.eventType === 'reading_goal' ? 'Reading Goal' : (data.nextEvent.eventType === 'event' ? 'Event' : 'Meeting')}</span>
+              <div style="font-weight:700;font-size:1rem;margin-bottom:4px">${esc(data.nextEvent.title)}</div>
+              <div style="font-size:0.82rem;color:var(--text-muted);margin-bottom:8px">${formatDateTime(data.nextEvent.startsAt)}</div>
+              ${data.nextEvent.location ? `<div style="font-size:0.82rem;margin-bottom:8px"><span class="material-icons-round" style="font-size:15px;vertical-align:middle;color:var(--accent-green)">location_on</span> ${esc(data.nextEvent.location)}</div>` : ''}
+              <div style="display:flex;gap:8px;flex-wrap:wrap">
+                ${data.nextEvent.meetingUrl ? `<a href="${esc(data.nextEvent.meetingUrl)}" target="_blank" rel="noopener" class="btn-gradient" style="padding:6px 12px;font-size:0.8rem">Join ${esc(meetingModeLabel(data.nextEvent.meetingMode))}</a>` : ''}
+                <a href="#/calendar" class="btn-secondary" style="padding:6px 12px;font-size:0.8rem">Open Calendar</a>
+              </div>
             </div>
           ` : ''}
+
+          ${(club.discordServerId || club.discordInviteUrl) ? `<div id="stream-discord-card" class="hidden"></div>` : ''}
         </div>
       </div>
     `;
+
+    if (club.discordServerId || club.discordInviteUrl) {
+      hydrateDiscordCard('stream-discord-card');
+    }
 
     document.getElementById('post-composer-form').onsubmit = async (e) => {
       e.preventDefault();
@@ -699,56 +1156,89 @@
       } catch (err) { toast(err.message, true); }
     };
 
-    $app.querySelectorAll('.like-btn').forEach((btn) => {
-      btn.onclick = async () => {
-        try {
-          const res = await api('post_toggle_like', { method: 'POST', body: { postId: Number(btn.dataset.id) } });
-          btn.classList.toggle('liked', res.liked);
-          btn.querySelector('.like-count').textContent = res.likeCount;
-        } catch (err) { toast(err.message, true); }
-      };
+    bindStreamPostActions($app, () => renderStreamView());
+  }
+
+  async function renderAllClubsFeedView(filterClubId = 0) {
+    clearActiveTimers();
+    $app.innerHTML = `<div class="empty-state">Loading combined feed...</div>`;
+    const data = await api('feed_all', { params: filterClubId ? { clubId: filterClubId } : null });
+    const clubs = data.clubs || [];
+    const activeFilter = Number(data.filterClubId || 0);
+
+    if (clubs.length === 0) {
+      $app.innerHTML = `
+        <div class="page-header">
+          <div>
+            <h2 class="page-title">All Clubs Feed</h2>
+            <p class="page-subtitle">Your combined stream across all book clubs you belong to.</p>
+          </div>
+        </div>
+        <div class="card empty-state">
+          You haven't joined any book clubs yet. <a href="#/clubs" style="font-weight:700">Discover or create a club &rarr;</a>
+        </div>
+      `;
+      return;
+    }
+
+    $app.innerHTML = `
+      <div class="page-header">
+        <div>
+          <h2 class="page-title">All Clubs Feed</h2>
+          <p class="page-subtitle">Posts, live book votes, new reads, and events across all ${clubs.length} of your book clubs.</p>
+        </div>
+        <a href="#/clubs" class="btn-secondary"><span class="material-icons-round">explore</span>Manage Clubs</a>
+      </div>
+
+      ${clubs.length > 1 ? `
+        <div class="feed-filter-bar">
+          <button type="button" class="feed-filter-chip ${activeFilter === 0 ? 'active' : ''}" data-filter-club="0">
+            <span class="material-icons-round" style="font-size:16px">auto_awesome_motion</span>
+            All Clubs (${clubs.length})
+          </button>
+          ${clubs.map((c) => `
+            <button type="button" class="feed-filter-chip ${activeFilter === Number(c.clubId) ? 'active' : ''}" data-filter-club="${c.clubId}">
+              ${renderClubIcon(c, 'xs')}
+              <span>${esc(c.clubName)}</span>
+            </button>
+          `).join('')}
+        </div>
+      ` : ''}
+
+      <div class="stream-grid">
+        <div class="stream-col">
+          ${data.posts.length === 0
+            ? `<div class="card empty-state">No activity yet across ${activeFilter ? 'this club' : 'your clubs'}. Post an update, start a vote, or schedule a meeting!</div>`
+            : data.posts.map((p) => renderStreamPostCard(p, { showClubPill: true })).join('')}
+        </div>
+
+        <div class="stream-col">
+          <div class="card card--gradient-border">
+            <div style="font-weight:800;font-size:1rem;margin-bottom:10px;display:flex;align-items:center;gap:8px">
+              <span class="material-icons-round" style="color:var(--accent-cyan)">groups</span>Your Book Clubs
+            </div>
+            <div style="display:flex;flex-direction:column;gap:4px">
+              ${clubs.map((c) => `
+                <div class="feed-club-list-item jump-club-btn" data-club-id="${c.clubId}">
+                  ${renderClubIcon(c, 'sm')}
+                  <div style="flex:1;min-width:0">
+                    <div style="font-weight:700;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(c.clubName)}</div>
+                    <div style="font-size:0.75rem;color:var(--text-muted)">${c.role === 'admin' ? 'Admin' : (c.role === 'moderator' ? 'Moderator' : 'Member')}</div>
+                  </div>
+                  <span class="material-icons-round" style="font-size:18px;color:var(--text-muted)">chevron_right</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    $app.querySelectorAll('.feed-filter-chip').forEach((btn) => {
+      btn.onclick = () => renderAllClubsFeedView(Number(btn.dataset.filterClub));
     });
 
-    $app.querySelectorAll('.comment-form').forEach((form) => {
-      form.onsubmit = async (e) => {
-        e.preventDefault();
-        const text = form.querySelector('input').value.trim();
-        if (!text) return;
-        try {
-          await api('post_comment', { method: 'POST', body: { postId: Number(form.dataset.id), commentText: text } });
-          renderStreamView();
-        } catch (err) { toast(err.message, true); }
-      };
-    });
-
-    $app.querySelectorAll('.delete-post-btn').forEach((btn) => {
-      btn.onclick = async () => {
-        if (!confirm('Delete this post?')) return;
-        await api('post_delete', { method: 'POST', body: { postId: Number(btn.dataset.id) } });
-        toast('Post deleted');
-        renderStreamView();
-      };
-    });
-
-    $app.querySelectorAll('.edit-post-btn').forEach((btn) => {
-      btn.onclick = () => {
-        openModal('Edit Post', `
-          <form id="edit-post-form" class="form-stack">
-            <div class="field"><textarea name="postText" rows="4" required>${esc(btn.dataset.text)}</textarea></div>
-            <button type="submit" class="btn-gradient">Save Changes</button>
-          </form>
-        `, (close) => {
-          document.getElementById('edit-post-form').onsubmit = async (e) => {
-            e.preventDefault();
-            const txt = new FormData(e.target).get('postText');
-            await api('post_edit', { method: 'POST', body: { postId: Number(btn.dataset.id), postText: txt } });
-            close();
-            toast('Post updated');
-            renderStreamView();
-          };
-        });
-      };
-    });
+    bindStreamPostActions($app, () => renderAllClubsFeedView(activeFilter));
   }
 
   async function renderLibraryView() {
@@ -799,7 +1289,7 @@
             <span class="badge badge--active" style="margin-bottom:8px">Currently Reading</span>
             <h3 style="margin:0 0 4px;font-size:1.45rem;cursor:pointer" class="open-book-btn" data-id="${cur.bookId}">${esc(cur.bookTitle)}</h3>
             <div style="color:var(--text-muted);margin-bottom:10px">by ${esc(cur.bookAuthor)} &bull; Suggested by ${esc(cur.suggestedByName)}</div>
-            <div style="margin-bottom:12px"><strong>Current Goal:</strong> ${esc(goalText)}</div>
+            <div style="margin-bottom:12px"><strong>Current Goal:</strong> ${esc(goalText)}${cur.goalDueDate ? ` <span class="badge badge--public" style="margin-left:6px">Due ${esc(formatDate(cur.goalDueDate + ' 00:00:00'))}</span>` : ''}</div>
             <div style="display:flex;flex-wrap:wrap;gap:10px">
               <button class="btn-secondary" id="update-goal-btn" data-id="${cur.bookId}">Update Reading Goal</button>
               <button class="btn-gradient open-book-btn" data-id="${cur.bookId}">Ratings &amp; Comments</button>
@@ -1197,6 +1687,7 @@
               </select>
             </div>
             <div class="field"><label>Goal Value</label><input type="text" name="goalValue" placeholder="e.g. 120 or Chapter 5" required></div>
+            <div class="field"><label>Target Date (optional — adds to Club Calendar)</label><input type="date" name="goalDueDate" value="${esc(cur?.goalDueDate || '')}"></div>
             <button type="submit" class="btn-gradient">Save Goal</button>
           </form>
         `, (close) => {
@@ -1205,7 +1696,12 @@
             const fd = new FormData(e.target);
             await api('book_update_goal', {
               method: 'POST',
-              body: { bookId: Number(goalBtn.dataset.id), goalType: fd.get('goalType'), goalValue: fd.get('goalValue') },
+              body: {
+                bookId: Number(goalBtn.dataset.id),
+                goalType: fd.get('goalType'),
+                goalValue: fd.get('goalValue'),
+                goalDueDate: fd.get('goalDueDate'),
+              },
             });
             close();
             toast('Reading goal updated!');
@@ -1288,50 +1784,108 @@
     } catch (err) { toast(err.message, true); }
   }
 
-  async function renderDiscussionsView(threadId = null) {
+  async function renderDiscussionsView(threadId = null, sortMode = 'hot') {
     if (!state.activeClub) return navigate('#/clubs');
     if (threadId) {
       return renderDiscussionDetail(Number(threadId));
     }
 
     $app.innerHTML = `<div class="empty-state">Loading discussion board...</div>`;
-    const data = await api('discussions_list');
+    const data = await api(`discussions_list&sort=${encodeURIComponent(sortMode)}`);
+
+    const FLAIR_OPTIONS = ['', 'Book Talk', 'Spoiler Warning', 'Theory', 'Question', 'Recommendation', 'Off-Topic'];
 
     $app.innerHTML = `
       <div class="page-header">
         <div>
           <h2 class="page-title">${esc(state.activeClub.clubName)} Discussion Board</h2>
-          <p class="page-subtitle">Deep-dive chapter threads, book nominations, and club polls.</p>
+          <p class="page-subtitle">Upvote topics, spark chapter debates, and dive into threaded conversations.</p>
         </div>
-        <button class="btn-gradient" id="new-thread-btn"><span class="material-icons-round">add_comment</span>New Topic</button>
+        <button class="btn-gradient" id="new-thread-btn"><span class="material-icons-round">add_comment</span>New Post</button>
+      </div>
+
+      <div class="cal-filter-bar" style="margin-bottom:16px">
+        ${[
+          ['hot', 'Hot'],
+          ['new', 'New'],
+          ['top', 'Top'],
+        ].map(([k, lbl]) => `<button class="cal-filter-chip disc-sort-chip ${sortMode === k ? 'active' : ''}" data-sort="${k}">${lbl}</button>`).join('')}
       </div>
 
       ${data.threads.length === 0 ? `
-        <div class="card empty-state">No discussion topics yet. Start the first thread for your club!</div>
+        <div class="card empty-state">No discussion posts yet. Start the first thread for your club!</div>
       ` : `
         <div class="thread-list">
           ${data.threads.map((t) => `
-            <div class="thread-row" data-id="${t.threadId}">
-              <div style="display:flex;align-items:center;gap:14px;min-width:0">
-                <img class="avatar" src="${esc(t.authorAvatar)}" alt="">
-                <div style="min-width:0">
-                  <div class="thread-row__title">${esc(t.title)}</div>
-                  <div class="thread-row__meta">Started by ${esc(t.authorName)} &bull; ${formatDate(t.createdAt)}</div>
+            <div class="reddit-card">
+              <div class="vote-col">
+                <button type="button" class="vote-btn disc-vote-btn ${t.myVote === 1 ? 'upvoted' : ''}" data-type="thread" data-id="${t.threadId}" data-vote="1" title="Upvote">
+                  <span class="material-icons-round">arrow_upward</span>
+                </button>
+                <span class="vote-score ${t.myVote === 1 ? 'upvoted' : (t.myVote === -1 ? 'downvoted' : '')}" id="thread-score-${t.threadId}">${t.score}</span>
+                <button type="button" class="vote-btn disc-vote-btn ${t.myVote === -1 ? 'downvoted' : ''}" data-type="thread" data-id="${t.threadId}" data-vote="-1" title="Downvote">
+                  <span class="material-icons-round">arrow_downward</span>
+                </button>
+              </div>
+              <div class="reddit-card__body open-thread-btn" data-id="${t.threadId}">
+                <div class="reddit-card__meta">
+                  ${t.isPinned ? `<span class="badge badge--active"><span class="material-icons-round" style="font-size:12px">push_pin</span>Pinned</span>` : ''}
+                  ${t.flair ? `<span class="flair-pill">${esc(t.flair)}</span>` : ''}
+                  <img class="avatar avatar--sm" style="width:20px;height:20px" src="${esc(t.authorAvatar)}" alt="">
+                  <span>Posted by <strong>${esc(t.authorName)}</strong> &bull; ${formatDate(t.createdAt)}</span>
+                </div>
+                <h3 class="reddit-card__title">${esc(t.title)}</h3>
+                ${t.bodyPreview ? `<p class="reddit-card__preview">${esc(t.bodyPreview)}</p>` : ''}
+                <div class="reddit-card__footer">
+                  <span style="display:inline-flex;align-items:center;gap:5px"><span class="material-icons-round" style="font-size:16px">chat_bubble_outline</span>${t.replyCount} ${t.replyCount === 1 ? 'Comment' : 'Comments'}</span>
                 </div>
               </div>
-              <div class="thread-replies-pill">${t.replyCount} ${t.replyCount === 1 ? 'reply' : 'replies'}</div>
             </div>
           `).join('')}
         </div>
       `}
     `;
 
+    $app.querySelectorAll('.disc-sort-chip').forEach((chip) => {
+      chip.onclick = () => renderDiscussionsView(null, chip.dataset.sort);
+    });
+
+    $app.querySelectorAll('.disc-vote-btn').forEach((btn) => {
+      btn.onclick = async (e) => {
+        e.stopPropagation();
+        const tid = Number(btn.dataset.id);
+        const vote = Number(btn.dataset.vote);
+        try {
+          const res = await api('discussion_vote', {
+            method: 'POST',
+            body: { targetType: 'thread', targetId: tid, vote },
+          });
+          const col = btn.closest('.vote-col');
+          const scoreEl = col.querySelector('.vote-score');
+          scoreEl.textContent = res.score;
+          scoreEl.classList.toggle('upvoted', res.myVote === 1);
+          scoreEl.classList.toggle('downvoted', res.myVote === -1);
+          col.querySelectorAll('.disc-vote-btn').forEach((b) => {
+            const v = Number(b.dataset.vote);
+            b.classList.toggle('upvoted', v === 1 && res.myVote === 1);
+            b.classList.toggle('downvoted', v === -1 && res.myVote === -1);
+          });
+        } catch (err) { toast(err.message, true); }
+      };
+    });
+
     document.getElementById('new-thread-btn').onclick = () => {
-      openModal('Start a New Discussion Topic', `
+      openModal('Create a Discussion Post', `
         <form id="new-thread-form" class="form-stack">
-          <div class="field"><label>Topic Title</label><input type="text" name="title" placeholder="e.g. Chapter 4-6 Theories &amp; Thoughts" required></div>
-          <div class="field"><label>Discussion Body</label><textarea name="body" rows="5" placeholder="Kick off the conversation..." required></textarea></div>
-          <button type="submit" class="btn-gradient">Publish Topic</button>
+          <div class="field"><label>Title</label><input type="text" name="title" placeholder="e.g. Chapter 4-6 Theories &amp; Thoughts" required></div>
+          <div class="field">
+            <label>Flair (optional)</label>
+            <select name="flair">
+              ${FLAIR_OPTIONS.map((f) => `<option value="${esc(f)}">${f || 'None'}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field"><label>Body</label><textarea name="body" rows="5" placeholder="Kick off the conversation..." required></textarea></div>
+          <button type="submit" class="btn-gradient">Publish Post</button>
         </form>
       `, (close) => {
         document.getElementById('new-thread-form').onsubmit = async (e) => {
@@ -1340,89 +1894,777 @@
           try {
             const res = await api('discussion_create', {
               method: 'POST',
-              body: { title: fd.get('title'), body: fd.get('body') },
+              body: { title: fd.get('title'), flair: fd.get('flair'), body: fd.get('body') },
             });
             close();
-            toast('Discussion topic created!');
+            toast('Discussion post published!');
             navigate(`#/discussions/${res.threadId}`);
           } catch (err) { toast(err.message, true); }
         };
       });
     };
 
-    $app.querySelectorAll('.thread-row').forEach((row) => {
+    $app.querySelectorAll('.open-thread-btn').forEach((row) => {
       row.onclick = () => navigate(`#/discussions/${row.dataset.id}`);
     });
   }
 
-  async function renderDiscussionDetail(threadId) {
-    $app.innerHTML = `<div class="empty-state">Loading topic...</div>`;
+  async function renderDiscussionDetail(threadId, commentSort = 'best') {
+    $app.innerHTML = `<div class="empty-state">Loading discussion...</div>`;
     const data = await api(`discussion_detail&threadId=${threadId}`);
     const t = data.thread;
+    const allReplies = data.replies || [];
 
-    $app.innerHTML = `
-      <div style="margin-bottom:14px">
-        <a href="#/discussions" class="btn-secondary"><span class="material-icons-round" style="font-size:18px">arrow_back</span>Back to Board</a>
-      </div>
-
-      <div class="card card--gradient-border" style="margin-bottom:18px">
-        <div class="post-card__head">
-          <img class="avatar" src="${esc(t.authorAvatar)}" alt="">
-          <div style="flex:1">
-            <h2 style="margin:0 0 2px;font-size:1.35rem">${esc(t.title)}</h2>
-            <div class="post-card__time">by ${esc(t.authorName)} &bull; ${formatDate(t.createdAt)}</div>
-          </div>
-          ${t.canDelete ? `<button class="btn-danger" id="delete-thread-btn">Delete Topic</button>` : ''}
-        </div>
-        <p class="post-card__body" style="margin-bottom:0">${esc(t.body)}</p>
-      </div>
-
-      <h3 style="margin:18px 0 12px">Replies (${data.replies.length})</h3>
-      <div class="form-stack" style="margin-bottom:18px">
-        ${data.replies.length === 0 ? `<div class="card empty-state">No replies yet. Be the first to respond!</div>` : data.replies.map((r) => `
-          <div class="card" style="padding:14px 16px">
-            <div class="post-card__head" style="margin-bottom:8px">
-              <img class="avatar avatar--sm" src="${esc(r.authorAvatar)}" alt="">
-              <div>
-                <strong style="font-size:0.9rem">${esc(r.authorName)}</strong>
-                <div class="post-card__time">${formatDate(r.createdAt)}</div>
-              </div>
-            </div>
-            <p class="post-card__body" style="margin:0">${esc(r.body)}</p>
-          </div>
-        `).join('')}
-      </div>
-
-      <div class="card">
-        <form id="reply-form" class="form-stack">
-          <div class="field">
-            <label>Add a Reply</label>
-            <textarea name="body" rows="3" placeholder="Share your response..." required></textarea>
-          </div>
-          <button type="submit" class="btn-gradient" style="align-self:flex-start">Post Reply</button>
-        </form>
-      </div>
-    `;
-
-    const delBtn = document.getElementById('delete-thread-btn');
-    if (delBtn) {
-      delBtn.onclick = async () => {
-        if (!confirm('Delete this discussion topic and all replies?')) return;
-        await api('discussion_delete', { method: 'POST', body: { threadId } });
-        toast('Topic deleted');
-        navigate('#/discussions');
-      };
+    // Build nested comment tree from flat replies list
+    const byId = new Map();
+    const roots = [];
+    for (const r of allReplies) {
+      byId.set(r.replyId, { ...r, children: [] });
+    }
+    for (const node of byId.values()) {
+      if (node.parentReplyId && byId.has(node.parentReplyId)) {
+        byId.get(node.parentReplyId).children.push(node);
+      } else {
+        roots.push(node);
+      }
     }
 
-    document.getElementById('reply-form').onsubmit = async (e) => {
-      e.preventDefault();
-      const body = new FormData(e.target).get('body');
-      try {
-        await api('discussion_reply', { method: 'POST', body: { threadId, body } });
-        toast('Reply posted!');
-        renderDiscussionDetail(threadId);
-      } catch (err) { toast(err.message, true); }
+    const sortNodes = (nodes) => {
+      nodes.sort((a, b) => {
+        if (commentSort === 'new') return b.replyId - a.replyId;
+        if (commentSort === 'old') return a.replyId - b.replyId;
+        // 'best': highest score first, then oldest
+        if (b.score !== a.score) return b.score - a.score;
+        return a.replyId - b.replyId;
+      });
+      for (const n of nodes) {
+        if (n.children.length > 0) sortNodes(n.children);
+      }
     };
+    sortNodes(roots);
+
+    const countDescendants = (node) => node.children.reduce((sum, ch) => sum + 1 + countDescendants(ch), 0);
+    const collapsedIds = new Set();
+
+    const renderCommentNode = (node) => {
+      const descCount = countDescendants(node);
+      const isCollapsed = collapsedIds.has(node.replyId);
+
+      if (isCollapsed) {
+        return `
+          <div class="comment-node" data-reply-id="${node.replyId}">
+            <div class="comment-collapsed-bar toggle-collapse-btn" data-id="${node.replyId}">
+              <span class="material-icons-round" style="font-size:16px">add_box</span>
+              <strong>${esc(node.authorName)}</strong>
+              <span>&bull; ${formatDate(node.createdAt)} &bull; (+${descCount + 1} ${descCount === 0 ? 'comment' : 'comments'})</span>
+            </div>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="comment-node" data-reply-id="${node.replyId}">
+          <div class="comment-node__row">
+            <div class="comment-gutter">
+              <img class="avatar avatar--sm" style="width:28px;height:28px;cursor:pointer" src="${esc(node.authorAvatar)}" alt="" ${!node.isDeleted ? `onclick="window.location.hash='#/profile/${esc(node.uidUsers)}'"` : ''}>
+              <div class="comment-thread-line toggle-collapse-btn" data-id="${node.replyId}" title="Collapse thread"></div>
+            </div>
+            <div class="comment-node__content">
+              <div class="comment-node__header">
+                <strong style="${!node.isDeleted ? 'cursor:pointer' : 'color:var(--text-muted)'}" ${!node.isDeleted ? `onclick="window.location.hash='#/profile/${esc(node.uidUsers)}'"` : ''}>${esc(node.authorName)}</strong>
+                ${node.uidUsers === t.uidUsers && !node.isDeleted ? `<span class="badge badge--public" style="padding:1px 6px;font-size:0.65rem">OP</span>` : ''}
+                <span style="color:var(--text-muted)">&bull; ${formatDate(node.createdAt)}</span>
+                <button type="button" class="comment-action-btn toggle-collapse-btn" data-id="${node.replyId}" style="padding:1px 5px;font-size:0.72rem">[–]</button>
+              </div>
+              <p class="comment-node__text ${node.isDeleted ? 'comment-node__text--deleted' : ''}">${esc(node.body)}</p>
+              <div class="comment-node__actions">
+                ${!node.isDeleted ? `
+                  <div class="inline-vote">
+                    <button type="button" class="vote-btn reply-vote-btn ${node.myVote === 1 ? 'upvoted' : ''}" data-id="${node.replyId}" data-vote="1" title="Upvote">
+                      <span class="material-icons-round" style="font-size:16px">arrow_upward</span>
+                    </button>
+                    <span class="vote-score ${node.myVote === 1 ? 'upvoted' : (node.myVote === -1 ? 'downvoted' : '')}">${node.score}</span>
+                    <button type="button" class="vote-btn reply-vote-btn ${node.myVote === -1 ? 'downvoted' : ''}" data-id="${node.replyId}" data-vote="-1" title="Downvote">
+                      <span class="material-icons-round" style="font-size:16px">arrow_downward</span>
+                    </button>
+                  </div>
+                  <button type="button" class="comment-action-btn open-inline-reply-btn" data-id="${node.replyId}">
+                    <span class="material-icons-round" style="font-size:15px">reply</span>Reply
+                  </button>
+                ` : ''}
+                ${node.canDelete ? `
+                  <button type="button" class="comment-action-btn delete-reply-btn" data-id="${node.replyId}" style="color:#ff7a86">
+                    <span class="material-icons-round" style="font-size:15px">delete</span>Delete
+                  </button>
+                ` : ''}
+              </div>
+              <div class="inline-reply-slot" id="reply-slot-${node.replyId}"></div>
+              ${node.children.length > 0 ? `
+                <div class="comment-children">
+                  ${node.children.map(renderCommentNode).join('')}
+                </div>
+              ` : ''}
+            </div>
+          </div>
+        </div>
+      `;
+    };
+
+    const renderPage = () => {
+      $app.innerHTML = `
+        <div style="margin-bottom:14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+          <a href="#/discussions" class="btn-secondary"><span class="material-icons-round" style="font-size:18px">arrow_back</span>Back to Board</a>
+          <div style="display:flex;gap:8px">
+            ${t.canPin ? `<button class="btn-secondary" id="pin-thread-btn"><span class="material-icons-round" style="font-size:17px">push_pin</span>${t.isPinned ? 'Unpin' : 'Pin Post'}</button>` : ''}
+            ${t.canDelete ? `<button class="btn-danger" id="delete-thread-btn">Delete Post</button>` : ''}
+          </div>
+        </div>
+
+        <div class="reddit-card card--gradient-border" style="margin-bottom:20px">
+          <div class="vote-col">
+            <button type="button" class="vote-btn detail-thread-vote-btn ${t.myVote === 1 ? 'upvoted' : ''}" data-vote="1" title="Upvote">
+              <span class="material-icons-round">arrow_upward</span>
+            </button>
+            <span class="vote-score ${t.myVote === 1 ? 'upvoted' : (t.myVote === -1 ? 'downvoted' : '')}" id="detail-thread-score">${t.score}</span>
+            <button type="button" class="vote-btn detail-thread-vote-btn ${t.myVote === -1 ? 'downvoted' : ''}" data-vote="-1" title="Downvote">
+              <span class="material-icons-round">arrow_downward</span>
+            </button>
+          </div>
+          <div class="reddit-card__body" style="cursor:default">
+            <div class="reddit-card__meta">
+              ${t.isPinned ? `<span class="badge badge--active"><span class="material-icons-round" style="font-size:12px">push_pin</span>Pinned</span>` : ''}
+              ${t.flair ? `<span class="flair-pill">${esc(t.flair)}</span>` : ''}
+              <img class="avatar avatar--sm" style="width:22px;height:22px;cursor:pointer" src="${esc(t.authorAvatar)}" alt="" onclick="window.location.hash='#/profile/${esc(t.uidUsers)}'">
+              <span>Posted by <strong style="cursor:pointer" onclick="window.location.hash='#/profile/${esc(t.uidUsers)}'">${esc(t.authorName)}</strong> &bull; ${formatDate(t.createdAt)}</span>
+            </div>
+            <h2 style="margin:0 0 10px;font-size:1.4rem">${esc(t.title)}</h2>
+            <p class="post-card__body" style="margin-bottom:0">${esc(t.body)}</p>
+          </div>
+        </div>
+
+        <div class="card" style="margin-bottom:20px">
+          <form id="reply-form" class="form-stack">
+            <div class="field">
+              <label>Comment as ${esc(state.user.displayName)}</label>
+              <textarea name="body" rows="3" placeholder="What are your thoughts?" required></textarea>
+            </div>
+            <button type="submit" class="btn-gradient" style="align-self:flex-start">Comment</button>
+          </form>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+          <h3 style="margin:0">${allReplies.length} ${allReplies.length === 1 ? 'Comment' : 'Comments'}</h3>
+          <div class="cal-filter-bar" style="margin:0">
+            ${[
+              ['best', 'Best'],
+              ['new', 'New'],
+              ['old', 'Old'],
+            ].map(([k, lbl]) => `<button class="cal-filter-chip cmt-sort-chip ${commentSort === k ? 'active' : ''}" data-sort="${k}">${lbl}</button>`).join('')}
+          </div>
+        </div>
+
+        <div class="card">
+          ${roots.length === 0 ? `<div class="empty-state" style="padding:24px">No comments yet. Start the discussion above!</div>` : `
+            <div class="comment-tree">
+              ${roots.map(renderCommentNode).join('')}
+            </div>
+          `}
+        </div>
+      `;
+
+      // Thread vote buttons
+      $app.querySelectorAll('.detail-thread-vote-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          try {
+            const res = await api('discussion_vote', {
+              method: 'POST',
+              body: { targetType: 'thread', targetId: threadId, vote: Number(btn.dataset.vote) },
+            });
+            t.score = res.score;
+            t.myVote = res.myVote;
+            const scoreEl = document.getElementById('detail-thread-score');
+            scoreEl.textContent = res.score;
+            scoreEl.classList.toggle('upvoted', res.myVote === 1);
+            scoreEl.classList.toggle('downvoted', res.myVote === -1);
+            $app.querySelectorAll('.detail-thread-vote-btn').forEach((b) => {
+              const v = Number(b.dataset.vote);
+              b.classList.toggle('upvoted', v === 1 && res.myVote === 1);
+              b.classList.toggle('downvoted', v === -1 && res.myVote === -1);
+            });
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+
+      const pinBtn = document.getElementById('pin-thread-btn');
+      if (pinBtn) {
+        pinBtn.onclick = async () => {
+          await api('discussion_pin', { method: 'POST', body: { threadId } });
+          toast(t.isPinned ? 'Unpinned post' : 'Pinned post to top of board');
+          renderDiscussionDetail(threadId, commentSort);
+        };
+      }
+
+      const delBtn = document.getElementById('delete-thread-btn');
+      if (delBtn) {
+        delBtn.onclick = async () => {
+          if (!confirm('Delete this discussion post and all comments?')) return;
+          await api('discussion_delete', { method: 'POST', body: { threadId } });
+          toast('Post deleted');
+          navigate('#/discussions');
+        };
+      }
+
+      document.getElementById('reply-form').onsubmit = async (e) => {
+        e.preventDefault();
+        const body = new FormData(e.target).get('body');
+        try {
+          await api('discussion_reply', { method: 'POST', body: { threadId, body } });
+          toast('Comment posted!');
+          renderDiscussionDetail(threadId, commentSort);
+        } catch (err) { toast(err.message, true); }
+      };
+
+      $app.querySelectorAll('.cmt-sort-chip').forEach((chip) => {
+        chip.onclick = () => renderDiscussionDetail(threadId, chip.dataset.sort);
+      });
+
+      // Collapse / expand comment branches
+      $app.querySelectorAll('.toggle-collapse-btn').forEach((el) => {
+        el.onclick = () => {
+          const id = Number(el.dataset.id);
+          if (collapsedIds.has(id)) collapsedIds.delete(id);
+          else collapsedIds.add(id);
+          renderPage();
+        };
+      });
+
+      // Reply vote buttons
+      $app.querySelectorAll('.reply-vote-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          const rid = Number(btn.dataset.id);
+          try {
+            const res = await api('discussion_vote', {
+              method: 'POST',
+              body: { targetType: 'reply', targetId: rid, vote: Number(btn.dataset.vote) },
+            });
+            const node = byId.get(rid);
+            if (node) { node.score = res.score; node.myVote = res.myVote; }
+            const wrap = btn.closest('.inline-vote');
+            const scoreEl = wrap.querySelector('.vote-score');
+            scoreEl.textContent = res.score;
+            scoreEl.classList.toggle('upvoted', res.myVote === 1);
+            scoreEl.classList.toggle('downvoted', res.myVote === -1);
+            wrap.querySelectorAll('.reply-vote-btn').forEach((b) => {
+              const v = Number(b.dataset.vote);
+              b.classList.toggle('upvoted', v === 1 && res.myVote === 1);
+              b.classList.toggle('downvoted', v === -1 && res.myVote === -1);
+            });
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+
+      // Inline threaded reply box
+      $app.querySelectorAll('.open-inline-reply-btn').forEach((btn) => {
+        btn.onclick = () => {
+          const parentId = Number(btn.dataset.id);
+          const slot = document.getElementById(`reply-slot-${parentId}`);
+          if (!slot) return;
+          if (slot.innerHTML.trim() !== '') {
+            slot.innerHTML = '';
+            return;
+          }
+          slot.innerHTML = `
+            <form class="comment-inline-reply" data-parent-id="${parentId}">
+              <textarea name="body" rows="2" placeholder="Write a reply..." required></textarea>
+              <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:8px">
+                <button type="button" class="btn-secondary cancel-inline-reply" style="padding:5px 12px;font-size:0.78rem">Cancel</button>
+                <button type="submit" class="btn-gradient" style="padding:5px 14px;font-size:0.78rem">Reply</button>
+              </div>
+            </form>
+          `;
+          slot.querySelector('textarea').focus();
+          slot.querySelector('.cancel-inline-reply').onclick = () => { slot.innerHTML = ''; };
+          slot.querySelector('form').onsubmit = async (e) => {
+            e.preventDefault();
+            const body = new FormData(e.target).get('body');
+            try {
+              await api('discussion_reply', { method: 'POST', body: { threadId, parentReplyId: parentId, body } });
+              toast('Reply posted!');
+              renderDiscussionDetail(threadId, commentSort);
+            } catch (err) { toast(err.message, true); }
+          };
+        };
+      });
+
+      // Delete comment
+      $app.querySelectorAll('.delete-reply-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          if (!confirm('Delete this comment?')) return;
+          try {
+            await api('discussion_delete_reply', { method: 'POST', body: { replyId: Number(btn.dataset.id) } });
+            toast('Comment deleted');
+            renderDiscussionDetail(threadId, commentSort);
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+    };
+
+    renderPage();
+  }
+
+  async function renderCalendarView() {
+    if (!state.activeClub) return navigate('#/clubs');
+    $app.innerHTML = `<div class="empty-state">Loading club calendar...</div>`;
+    const data = await api('calendar_list');
+
+    const now = new Date();
+    let viewYear = now.getFullYear();
+    let viewMonth = now.getMonth();
+    let selectedDateKey = null;
+    let activeFilter = 'all';
+
+    // Combine clubEvents, book readingGoals, and active pollDeadlines into unified calendar items
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const dateKeyOf = (dtStr) => String(dtStr || '').slice(0, 10);
+
+    const unifiedItems = [];
+    for (const ev of (data.events || [])) {
+      unifiedItems.push({
+        kind: 'event',
+        type: ev.eventType, // meeting | reading_goal | event
+        dateKey: dateKeyOf(ev.startsAt),
+        sortTs: new Date(ev.startsAt.replace(' ', 'T')).getTime() || 0,
+        title: ev.title,
+        raw: ev,
+      });
+    }
+    for (const g of (data.readingGoals || [])) {
+      unifiedItems.push({
+        kind: 'book_goal',
+        type: 'reading_goal',
+        dateKey: g.goalDueDate,
+        sortTs: new Date(`${g.goalDueDate}T23:59:00`).getTime() || 0,
+        title: `${g.bookTitle}: ${g.goalText}`,
+        raw: g,
+      });
+    }
+    for (const p of (data.pollDeadlines || [])) {
+      unifiedItems.push({
+        kind: 'poll',
+        type: 'poll',
+        dateKey: dateKeyOf(p.endsAt),
+        sortTs: new Date(p.endsAt.replace(' ', 'T')).getTime() || 0,
+        title: `Vote ends: ${p.title}`,
+        raw: p,
+      });
+    }
+    unifiedItems.sort((a, b) => a.sortTs - b.sortTs);
+
+    const openScheduleModal = (prefillDate = '') => {
+      const defaultStart = prefillDate
+        ? `${prefillDate}T18:00`
+        : `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}T18:00`;
+
+      openModal('Schedule Club Meeting or Event', `
+        <form id="create-event-form" class="form-stack">
+          <div class="field-row">
+            <div class="field">
+              <label>Type</label>
+              <select name="eventType" id="evt-type-select">
+                <option value="meeting">Club Meeting</option>
+                <option value="reading_goal">Reading Goal Milestone</option>
+                <option value="event">Club Event / Hangout</option>
+              </select>
+            </div>
+            <div class="field" id="evt-mode-field">
+              <label>Meeting Platform / Format</label>
+              <select name="meetingMode" id="evt-mode-select">
+                <option value="zoom">Zoom</option>
+                <option value="google_meet">Google Meet</option>
+                <option value="teams">Microsoft Teams</option>
+                <option value="discord">Discord</option>
+                <option value="other_online">Other Online Link</option>
+                <option value="in_person">In-Person</option>
+                <option value="hybrid">Hybrid (In-Person + Online)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Title</label>
+            <input type="text" name="title" placeholder="e.g. Chapter 1-5 Discussion, Coffee Shop Meetup" required>
+          </div>
+
+          <div class="field" id="evt-url-field">
+            <label id="evt-url-label">Meeting Link</label>
+            <input type="url" name="meetingUrl" id="evt-url-input" placeholder="https://zoom.us/j/...">
+          </div>
+
+          <div class="field hidden" id="evt-loc-field">
+            <label>In-Person Location / Address</label>
+            <input type="text" name="location" id="evt-loc-input" placeholder="e.g. Central Library Room 2B or 123 Main St Cafe">
+          </div>
+
+          <div class="field-row">
+            <div class="field">
+              <label>Starts At</label>
+              <input type="datetime-local" name="startsAt" value="${esc(defaultStart)}" required>
+            </div>
+            <div class="field">
+              <label>Ends At (optional)</label>
+              <input type="datetime-local" name="endsAt">
+            </div>
+          </div>
+
+          <div class="field">
+            <label>Notes / Agenda (optional)</label>
+            <textarea name="description" rows="3" placeholder="Chapters to discuss, parking info, snacks to bring..."></textarea>
+          </div>
+
+          <button type="submit" class="btn-gradient">Schedule &amp; Add to Calendar</button>
+        </form>
+      `, (close) => {
+        const typeSel = document.getElementById('evt-type-select');
+        const modeField = document.getElementById('evt-mode-field');
+        const modeSel = document.getElementById('evt-mode-select');
+        const urlField = document.getElementById('evt-url-field');
+        const urlLabel = document.getElementById('evt-url-label');
+        const urlInput = document.getElementById('evt-url-input');
+        const locField = document.getElementById('evt-loc-field');
+
+        const syncFormatFields = () => {
+          const isGoal = typeSel.value === 'reading_goal';
+          modeField.classList.toggle('hidden', isGoal);
+          if (isGoal) {
+            urlField.classList.add('hidden');
+            locField.classList.add('hidden');
+            return;
+          }
+          const cfg = MEETING_MODES[modeSel.value] || MEETING_MODES.zoom;
+          urlField.classList.toggle('hidden', !cfg.needsUrl);
+          locField.classList.toggle('hidden', !cfg.needsLocation);
+          if (cfg.needsUrl) {
+            urlLabel.textContent = `${cfg.label} Link`;
+            urlInput.placeholder = cfg.placeholder || 'https://...';
+            if (modeSel.value === 'discord' && !urlInput.value && data.club.discordInviteUrl) {
+              urlInput.value = data.club.discordInviteUrl;
+            }
+          }
+        };
+
+        typeSel.onchange = syncFormatFields;
+        modeSel.onchange = syncFormatFields;
+        syncFormatFields();
+
+        document.getElementById('create-event-form').onsubmit = async (e) => {
+          e.preventDefault();
+          const fd = new FormData(e.target);
+          try {
+            await api('event_create', {
+              method: 'POST',
+              body: {
+                title: fd.get('title'),
+                eventType: fd.get('eventType'),
+                meetingMode: fd.get('meetingMode'),
+                meetingUrl: fd.get('meetingUrl'),
+                location: fd.get('location'),
+                startsAt: fd.get('startsAt'),
+                endsAt: fd.get('endsAt'),
+                description: fd.get('description'),
+              },
+            });
+            close();
+            toast('Scheduled and added to the club calendar!');
+            renderCalendarView();
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+    };
+
+    const render = () => {
+      const todayKey = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+      const monthName = new Date(viewYear, viewMonth, 1).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+      const firstDayOfWeek = new Date(viewYear, viewMonth, 1).getDay();
+      const daysInMonth = new Date(viewYear, viewMonth + 1, 0).getDate();
+      const prevMonthDays = new Date(viewYear, viewMonth, 0).getDate();
+
+      const itemsByDate = {};
+      for (const item of unifiedItems) {
+        if (!itemsByDate[item.dateKey]) itemsByDate[item.dateKey] = [];
+        itemsByDate[item.dateKey].push(item);
+      }
+
+      const cells = [];
+      for (let i = firstDayOfWeek - 1; i >= 0; i--) {
+        const dNum = prevMonthDays - i;
+        const dt = new Date(viewYear, viewMonth - 1, dNum);
+        const key = `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dNum)}`;
+        cells.push({ dNum, key, muted: true });
+      }
+      for (let d = 1; d <= daysInMonth; d++) {
+        const key = `${viewYear}-${pad2(viewMonth + 1)}-${pad2(d)}`;
+        cells.push({ dNum: d, key, muted: false });
+      }
+      while (cells.length % 7 !== 0) {
+        const dNum = cells.length - (firstDayOfWeek + daysInMonth) + 1;
+        const dt = new Date(viewYear, viewMonth + 1, dNum);
+        const key = `${dt.getFullYear()}-${pad2(dt.getMonth() + 1)}-${pad2(dNum)}`;
+        cells.push({ dNum, key, muted: true });
+      }
+
+      const startOfTodayTs = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      let listItems = unifiedItems.filter((it) => {
+        if (selectedDateKey) return it.dateKey === selectedDateKey;
+        return it.sortTs >= startOfTodayTs;
+      });
+      if (activeFilter !== 'all') {
+        listItems = listItems.filter((it) => it.type === activeFilter);
+      }
+
+      const renderEventCard = (it) => {
+        const dtObj = new Date(it.dateKey + 'T12:00:00');
+        const mon = dtObj.toLocaleDateString(undefined, { month: 'short' });
+        const day = dtObj.getDate();
+
+        if (it.kind === 'book_goal') {
+          const g = it.raw;
+          return `
+            <div class="event-card">
+              <div class="event-date-box">
+                <div class="event-date-box__month">${mon}</div>
+                <div class="event-date-box__day">${day}</div>
+              </div>
+              <div class="event-card__body">
+                <span class="badge badge--active" style="margin-bottom:4px">Reading Goal</span>
+                <div style="font-weight:700">${esc(g.bookTitle)}</div>
+                <div style="font-size:0.86rem;color:var(--text-muted)">${esc(g.goalText)}</div>
+                <div class="event-actions-row">
+                  <a href="#/library" class="btn-secondary" style="padding:5px 12px;font-size:0.78rem">Open Library</a>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        if (it.kind === 'poll') {
+          const p = it.raw;
+          return `
+            <div class="event-card">
+              <div class="event-date-box">
+                <div class="event-date-box__month">${mon}</div>
+                <div class="event-date-box__day">${day}</div>
+              </div>
+              <div class="event-card__body">
+                <span class="badge badge--private" style="margin-bottom:4px">Book Vote Ends</span>
+                <div style="font-weight:700">${esc(p.title)}</div>
+                <div style="font-size:0.82rem;color:var(--text-muted)">Closes ${formatDateTime(p.endsAt)}</div>
+                <div class="event-actions-row">
+                  <a href="#/library" class="btn-gradient" style="padding:5px 12px;font-size:0.78rem">Cast Vote</a>
+                </div>
+              </div>
+            </div>
+          `;
+        }
+
+        const ev = it.raw;
+        const modeCfg = MEETING_MODES[ev.meetingMode] || MEETING_MODES.none;
+        const typeBadge = ev.eventType === 'reading_goal'
+          ? '<span class="badge badge--active">Reading Goal</span>'
+          : (ev.eventType === 'event'
+            ? '<span class="badge badge--admin">Club Event</span>'
+            : '<span class="badge badge--public">Meeting</span>');
+
+        return `
+          <div class="event-card">
+            <div class="event-date-box">
+              <div class="event-date-box__month">${mon}</div>
+              <div class="event-date-box__day">${day}</div>
+            </div>
+            <div class="event-card__body">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center">
+                  ${typeBadge}
+                  ${ev.meetingMode !== 'none' ? `<span class="badge badge--mod"><span class="material-icons-round" style="font-size:13px">${modeCfg.icon}</span>${esc(modeCfg.label)}</span>` : ''}
+                </div>
+                ${ev.canDelete ? `<button type="button" class="btn-icon delete-event-btn" data-id="${ev.eventId}" title="Delete" style="padding:2px"><span class="material-icons-round" style="font-size:18px">delete</span></button>` : ''}
+              </div>
+              <div style="font-weight:700;font-size:1rem;margin-top:4px">${esc(ev.title)}</div>
+              <div class="event-meta-row">
+                <span>${formatDateTime(ev.startsAt)}${ev.endsAt ? ` – ${new Date(ev.endsAt.replace(' ', 'T')).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}` : ''}</span>
+              </div>
+              ${ev.location ? `
+                <div style="font-size:0.84rem;margin-bottom:4px">
+                  <span class="material-icons-round" style="font-size:15px;vertical-align:middle;color:var(--accent-green)">location_on</span>
+                  ${esc(ev.location)}
+                  <a href="https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(ev.location)}" target="_blank" rel="noopener" style="margin-left:6px;font-size:0.78rem">Map ↗</a>
+                </div>
+              ` : ''}
+              ${ev.description ? `<p style="margin:6px 0 0;font-size:0.86rem;color:var(--text-muted);white-space:pre-wrap">${esc(ev.description)}</p>` : ''}
+
+              <div class="event-actions-row">
+                ${ev.meetingUrl ? `<a href="${esc(ev.meetingUrl)}" target="_blank" rel="noopener" class="btn-gradient" style="padding:5px 13px;font-size:0.8rem"><span class="material-icons-round" style="font-size:15px">${modeCfg.icon}</span>Join ${esc(modeCfg.label)}</a>` : ''}
+                ${ev.eventType !== 'reading_goal' ? `
+                  <button type="button" class="rsvp-btn ${ev.myRsvp === 'going' ? 'active' : ''}" data-id="${ev.eventId}" data-status="going">Going (${ev.goingCount})</button>
+                  <button type="button" class="rsvp-btn ${ev.myRsvp === 'maybe' ? 'active' : ''}" data-id="${ev.eventId}" data-status="maybe">Maybe (${ev.maybeCount})</button>
+                ` : ''}
+                <button type="button" class="btn-secondary ics-export-btn" data-id="${ev.eventId}" style="padding:5px 10px;font-size:0.76rem"><span class="material-icons-round" style="font-size:14px">event_available</span>.ics</button>
+              </div>
+            </div>
+          </div>
+        `;
+      };
+
+      $app.innerHTML = `
+        <div class="page-header">
+          <div>
+            <h2 class="page-title">${esc(state.activeClub.clubName)} Calendar</h2>
+            <p class="page-subtitle">Schedule Zoom, Google Meet, Teams, Discord, or in-person meetings and track reading goals.</p>
+          </div>
+          <button class="btn-gradient" id="schedule-event-btn"><span class="material-icons-round">add</span>Schedule Meeting / Event</button>
+        </div>
+
+        <div class="calendar-layout">
+          <div class="card">
+            <div class="calendar-head">
+              <h3>${esc(monthName)}</h3>
+              <div style="display:flex;gap:6px">
+                <button class="btn-secondary" id="cal-prev-btn" style="padding:6px 10px"><span class="material-icons-round" style="font-size:18px">chevron_left</span></button>
+                <button class="btn-secondary" id="cal-today-btn" style="padding:6px 12px;font-size:0.82rem">Today</button>
+                <button class="btn-secondary" id="cal-next-btn" style="padding:6px 10px"><span class="material-icons-round" style="font-size:18px">chevron_right</span></button>
+              </div>
+            </div>
+
+            <div class="calendar-weekdays">
+              <div>Sun</div><div>Mon</div><div>Tue</div><div>Wed</div><div>Thu</div><div>Fri</div><div>Sat</div>
+            </div>
+
+            <div class="calendar-grid">
+              ${cells.map((cell) => {
+        const dayItems = itemsByDate[cell.key] || [];
+        const classes = [
+          'cal-day',
+          cell.muted ? 'cal-day--muted' : '',
+          cell.key === todayKey ? 'cal-day--today' : '',
+          cell.key === selectedDateKey ? 'cal-day--selected' : '',
+        ].filter(Boolean).join(' ');
+        return `
+                  <div class="${classes}" data-date="${cell.key}">
+                    <div class="cal-day__num">${cell.dNum}</div>
+                    ${dayItems.slice(0, 3).map((it) => `<div class="cal-pill cal-pill--${esc(it.type)}" title="${esc(it.title)}">${esc(it.title)}</div>`).join('')}
+                    ${dayItems.length > 3 ? `<div style="font-size:0.68rem;color:var(--text-muted)">+${dayItems.length - 3} more</div>` : ''}
+                  </div>
+                `;
+      }).join('')}
+            </div>
+
+            <div class="cal-legend">
+              <span class="cal-legend-item"><span class="cal-legend-dot" style="background:#7cd8ff"></span>Meetings</span>
+              <span class="cal-legend-item"><span class="cal-legend-dot" style="background:var(--accent-green)"></span>Reading Goals</span>
+              <span class="cal-legend-item"><span class="cal-legend-dot" style="background:#c4b5fd"></span>Club Events</span>
+              <span class="cal-legend-item"><span class="cal-legend-dot" style="background:#ffc870"></span>Book Votes</span>
+            </div>
+          </div>
+
+          <div class="card">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px">
+              <h3 style="margin:0">${selectedDateKey ? `Schedule for ${formatDate(selectedDateKey + ' 00:00:00')}` : 'Upcoming Schedule'}</h3>
+              ${selectedDateKey ? `<button class="btn-secondary" id="clear-date-filter-btn" style="padding:4px 10px;font-size:0.78rem">Show All Upcoming</button>` : ''}
+            </div>
+
+            <div class="cal-filter-bar">
+              ${[
+          ['all', 'All'],
+          ['meeting', 'Meetings'],
+          ['reading_goal', 'Reading Goals'],
+          ['event', 'Events'],
+        ].map(([k, lbl]) => `<button class="cal-filter-chip ${activeFilter === k ? 'active' : ''}" data-filter="${k}">${lbl}</button>`).join('')}
+            </div>
+
+            <div class="form-stack">
+              ${listItems.length === 0 ? `
+                <div class="empty-state" style="padding:24px 10px">
+                  No scheduled items here yet.<br>
+                  <button class="btn-secondary" id="empty-schedule-btn" style="margin-top:10px">+ Schedule ${selectedDateKey ? 'on this date' : 'a Meeting or Goal'}</button>
+                </div>
+              ` : listItems.map(renderEventCard).join('')}
+            </div>
+          </div>
+        </div>
+      `;
+
+      document.getElementById('schedule-event-btn').onclick = () => openScheduleModal(selectedDateKey || '');
+      const emptyBtn = document.getElementById('empty-schedule-btn');
+      if (emptyBtn) emptyBtn.onclick = () => openScheduleModal(selectedDateKey || '');
+
+      document.getElementById('cal-prev-btn').onclick = () => {
+        viewMonth -= 1;
+        if (viewMonth < 0) { viewMonth = 11; viewYear -= 1; }
+        render();
+      };
+      document.getElementById('cal-next-btn').onclick = () => {
+        viewMonth += 1;
+        if (viewMonth > 11) { viewMonth = 0; viewYear += 1; }
+        render();
+      };
+      document.getElementById('cal-today-btn').onclick = () => {
+        viewYear = now.getFullYear();
+        viewMonth = now.getMonth();
+        selectedDateKey = null;
+        render();
+      };
+
+      const clearDateBtn = document.getElementById('clear-date-filter-btn');
+      if (clearDateBtn) {
+        clearDateBtn.onclick = () => { selectedDateKey = null; render(); };
+      }
+
+      $app.querySelectorAll('.cal-day').forEach((cell) => {
+        cell.onclick = () => {
+          selectedDateKey = selectedDateKey === cell.dataset.date ? null : cell.dataset.date;
+          render();
+        };
+      });
+
+      $app.querySelectorAll('.cal-filter-chip').forEach((chip) => {
+        chip.onclick = () => {
+          activeFilter = chip.dataset.filter;
+          render();
+        };
+      });
+
+      $app.querySelectorAll('.rsvp-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          try {
+            await api('event_rsvp', {
+              method: 'POST',
+              body: { eventId: Number(btn.dataset.id), status: btn.dataset.status },
+            });
+            toast(`RSVP updated to ${btn.dataset.status}`);
+            renderCalendarView();
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+
+      $app.querySelectorAll('.delete-event-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          if (!confirm('Delete this scheduled event?')) return;
+          try {
+            await api('event_delete', { method: 'POST', body: { eventId: Number(btn.dataset.id) } });
+            toast('Event deleted');
+            renderCalendarView();
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+
+      $app.querySelectorAll('.ics-export-btn').forEach((btn) => {
+        btn.onclick = () => {
+          const ev = (data.events || []).find((e) => Number(e.eventId) === Number(btn.dataset.id));
+          if (ev) downloadIcsFile(ev, data.club.clubName);
+        };
+      });
+    };
+
+    render();
   }
 
   async function renderClubProfileView() {
@@ -1432,6 +2674,8 @@
     const c = data.club;
     const pendingCount = (data.pendingRequests || []).length;
     const adminCount = (data.members || []).filter((m) => m.role === 'admin').length;
+    const myMember = (data.members || []).find((m) => Number(m.idUsers) === Number(data.currentUserId));
+    const isSoleAdmin = !!(myMember && myMember.role === 'admin' && adminCount <= 1);
 
     const roleBadgeHtml = (role) => {
       if (role === 'admin') return `<span class="badge badge--admin" style="margin-top:4px">Club Admin</span>`;
@@ -1479,6 +2723,7 @@
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:center">
           ${c.discordInviteUrl ? `<a href="${esc(c.discordInviteUrl)}" target="_blank" rel="noopener" class="btn-discord"><span class="material-icons-round">headset_mic</span>Join Discord</a>` : ''}
+          ${(data.isStaff && data.hasWebhook) ? `<button class="btn-secondary" id="discord-announce-btn"><span class="material-icons-round" style="font-size:18px;color:var(--discord)">campaign</span>Announce to Discord</button>` : ''}
           ${data.isAdmin ? `
             <button class="btn-secondary" id="toggle-admin-settings-btn">
               <span class="material-icons-round" style="font-size:18px">settings</span>
@@ -1492,9 +2737,11 @@
               <span class="nav-badge" style="margin-left:4px">${pendingCount}</span>
             </button>
           ` : '')}
-          <button class="btn-danger" id="leave-club-btn">Leave Club</button>
+          <button class="btn-danger" id="leave-club-btn" ${isSoleAdmin ? 'disabled style="opacity:0.45;cursor:not-allowed" title="Assign another admin before leaving, or delete the club in Admin Settings."' : ''}>Leave Club</button>
         </div>
       </div>
+
+      ${(c.discordServerId || c.discordInviteUrl) ? `<div id="club-profile-discord-card" class="hidden" style="margin-bottom:22px"></div>` : ''}
 
       ${data.isAdmin ? `
         <div class="card hidden" id="club-admin-panel" style="margin-bottom:22px">
@@ -1525,19 +2772,60 @@
                 <option value="1" ${Number(c.isPrivate) ? 'selected' : ''}>Private — Requires invite code or admin approval</option>
               </select>
             </div>
-            <div style="padding-top:8px;border-top:1px solid var(--border)">
-              <strong style="font-size:0.9rem">Optional Discord Integration</strong>
-              <p style="font-size:0.8rem;color:var(--text-muted);margin:4px 0 10px">Leave blank if this club does not use Discord.</p>
+            <div style="padding-top:12px;border-top:1px solid var(--border)">
+              <strong style="font-size:0.95rem;display:flex;align-items:center;gap:6px"><span class="material-icons-round" style="color:var(--discord);font-size:20px">headset_mic</span>Optional Discord Integration</strong>
+              <p style="font-size:0.8rem;color:var(--text-muted);margin:4px 0 12px">Connect your club's Discord server for live online member status and rich automated embed alerts. Leave blank if unused.</p>
               <div class="field-row">
-                <div class="field"><label>Discord Invite Link</label><input type="url" name="discordInviteUrl" value="${esc(c.discordInviteUrl)}" placeholder="https://discord.gg/..."></div>
-                <div class="field"><label>Discord Server ID (for live widget)</label><input type="text" name="discordServerId" value="${esc(c.discordServerId)}" placeholder="e.g. 671506431072632842"></div>
+                <div class="field">
+                  <label>Discord Invite Link</label>
+                  <input type="url" name="discordInviteUrl" value="${esc(c.discordInviteUrl)}" placeholder="https://discord.gg/...">
+                </div>
+                <div class="field">
+                  <label>Discord Server ID (enable Server Widget in Discord)</label>
+                  <input type="text" name="discordServerId" value="${esc(c.discordServerId)}" placeholder="e.g. 671506431072632842">
+                </div>
               </div>
-              <div class="field" style="margin-top:10px"><label>Discord Webhook URL (for book &amp; discussion alerts)</label><input type="url" name="discordWebhookUrl" value="${esc(c.discordWebhookUrl)}" placeholder="https://discord.com/api/webhooks/..."></div>
+              <div class="field" style="margin-top:10px">
+                <label>Discord Webhook URL (Channel Settings → Integrations → Webhooks)</label>
+                <div class="discord-webhook-row">
+                  <input type="url" name="discordWebhookUrl" id="discord-webhook-input" value="${esc(c.discordWebhookUrl)}" placeholder="https://discord.com/api/webhooks/...">
+                  <button type="button" class="btn-secondary" id="test-discord-webhook-btn" style="white-space:nowrap">Test Webhook</button>
+                </div>
+              </div>
+              <div style="margin-top:12px">
+                <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted)">Automated Discord Alerts (sent as rich embeds)</label>
+                <div class="discord-toggles-grid" id="discord-event-toggles">
+                  ${[
+          ['onNewBook', 'New book starts reading'],
+          ['onGoalUpdate', 'Reading goal updated'],
+          ['onBookSuggested', 'New book nominated'],
+          ['onVoteStarted', 'Book vote started'],
+          ['onVoteEnded', 'Vote winner selected'],
+          ['onNewDiscussion', 'New discussion topic'],
+          ['onNewEvent', 'New meeting or event scheduled'],
+          ['onMemberJoined', 'New member joins club'],
+          ['onNewStreamPost', 'Every stream post'],
+        ].map(([k, lbl]) => `
+                    <label class="discord-toggle-item">
+                      <input type="checkbox" data-setting="${k}" ${data.discordSettings?.[k] ? 'checked' : ''}>
+                      <span>${lbl}</span>
+                    </label>
+                  `).join('')}
+                </div>
+              </div>
             </div>
             <button type="submit" class="btn-gradient" style="align-self:flex-start">Save Club Settings</button>
           </form>
 
           ${pendingRequestsHtml}
+
+          <div style="margin-top:22px;padding-top:16px;border-top:1px solid rgba(255,77,94,0.3);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+            <div>
+              <strong style="color:#ff7a86">Danger Zone</strong>
+              <div style="font-size:0.8rem;color:var(--text-muted)">Permanently delete this book club and all of its books, stream posts, discussions, and calendar events. Only club admins can delete a club.</div>
+            </div>
+            <button type="button" class="btn-danger" id="delete-club-btn">Delete Club</button>
+          </div>
         </div>
       ` : (data.isStaff && pendingCount > 0 ? `
         <div class="card hidden" id="club-mod-panel" style="margin-bottom:22px">
@@ -1556,9 +2844,9 @@
         </div>
         <div class="members-grid">
           ${data.members.map((m) => {
-            const isSelf = Number(m.idUsers) === Number(data.currentUserId);
-            const canEditRole = data.isAdmin && !(isSelf && m.role === 'admin' && adminCount <= 1);
-            return `
+          const isSelf = Number(m.idUsers) === Number(data.currentUserId);
+          const canEditRole = data.isAdmin && !(isSelf && m.role === 'admin' && adminCount <= 1);
+          return `
               <div class="member-card member-card--manage" onclick="window.location.hash='#/profile/${esc(m.uidUsers)}'">
                 <div class="member-card__info">
                   <img class="avatar" src="${esc(m.profilepic)}" alt="">
@@ -1577,12 +2865,54 @@
                 ` : ''}
               </div>
             `;
-          }).join('')}
+        }).join('')}
         </div>
       </div>
     `;
 
+    if (c.discordServerId || c.discordInviteUrl) {
+      hydrateDiscordCard('club-profile-discord-card');
+    }
+
+    const discordAnnounceBtn = document.getElementById('discord-announce-btn');
+    if (discordAnnounceBtn) {
+      discordAnnounceBtn.onclick = () => {
+        openModal('Send Announcement to Discord', `
+          <form id="discord-announce-form" class="form-stack">
+            <div class="field"><label>Title</label><input type="text" name="title" placeholder="e.g. Weekly Meeting Reminder!" required></div>
+            <div class="field"><label>Message</label><textarea name="message" rows="4" placeholder="Write your announcement for the club's Discord channel..." required></textarea></div>
+            <div class="field">
+              <label>Mention (optional)</label>
+              <select name="mention">
+                <option value="">No mention</option>
+                <option value="@here">@here (online members)</option>
+                <option value="@everyone">@everyone</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-discord" style="align-self:flex-start"><span class="material-icons-round" style="font-size:18px">send</span>Send to Discord</button>
+          </form>
+        `, (close) => {
+          document.getElementById('discord-announce-form').onsubmit = async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            try {
+              const res = await api('club_discord_announce', {
+                method: 'POST',
+                body: { title: fd.get('title'), message: fd.get('message'), mention: fd.get('mention') },
+              });
+              close();
+              toast(res.message);
+            } catch (err) { toast(err.message, true); }
+          };
+        });
+      };
+    }
+
     document.getElementById('leave-club-btn').onclick = async () => {
+      if (isSoleAdmin) {
+        toast('Assign another admin before leaving, or delete the club in Admin Settings.', true);
+        return;
+      }
       if (!confirm(`Leave ${c.clubName}?`)) return;
       try {
         const res = await api('club_leave', { method: 'POST', body: { clubId: Number(c.clubId) } });
@@ -1625,12 +2955,25 @@
         document.getElementById('club-invite-code').textContent = res.inviteCode;
         toast('New invite code generated!');
       };
+      document.getElementById('test-discord-webhook-btn').onclick = async () => {
+        const webhookUrl = document.getElementById('discord-webhook-input').value.trim();
+        try {
+          const res = await api('club_discord_test', { method: 'POST', body: { webhookUrl } });
+          toast(res.message);
+        } catch (err) { toast(err.message, true); }
+      };
       document.getElementById('club-settings-form').onsubmit = async (e) => {
         e.preventDefault();
+        const fd = new FormData(e.target);
+        const settingsObj = {};
+        document.querySelectorAll('#discord-event-toggles input[data-setting]').forEach((cb) => {
+          settingsObj[cb.dataset.setting] = cb.checked;
+        });
+        fd.set('discordSettingsJson', JSON.stringify(settingsObj));
         try {
           const res = await api('club_update', {
             method: 'POST',
-            body: new FormData(e.target),
+            body: fd,
             isFormData: true,
           });
           applyBootstrap(res);
@@ -1657,6 +3000,37 @@
           }
         };
       });
+
+      document.getElementById('delete-club-btn').onclick = () => {
+        openModal(`Delete ${c.clubName}`, `
+          <form id="delete-club-form" class="form-stack">
+            <p style="margin:0;color:var(--text-muted);font-size:0.9rem">
+              This will permanently delete <strong>${esc(c.clubName)}</strong> along with all of its books, votes, stream posts, discussions, calendar events, and memberships. This cannot be undone.
+            </p>
+            <div class="field">
+              <label>Type <strong>${esc(c.clubName)}</strong> to confirm</label>
+              <input type="text" name="confirmName" placeholder="${esc(c.clubName)}" required autocomplete="off">
+            </div>
+            <div style="display:flex;gap:10px;justify-content:flex-end">
+              <button type="button" class="btn-secondary" id="cancel-delete-club-btn">Cancel</button>
+              <button type="submit" class="btn-danger">Permanently Delete Club</button>
+            </div>
+          </form>
+        `, (close) => {
+          document.getElementById('cancel-delete-club-btn').onclick = close;
+          document.getElementById('delete-club-form').onsubmit = async (e) => {
+            e.preventDefault();
+            const confirmName = new FormData(e.target).get('confirmName');
+            try {
+              const res = await api('club_delete', { method: 'POST', body: { confirmName } });
+              applyBootstrap(res);
+              close();
+              toast(`Deleted "${c.clubName}".`);
+              navigate(state.activeClub ? '#/stream' : '#/clubs');
+            } catch (err) { toast(err.message, true); }
+          };
+        });
+      };
 
       bindJoinRequestButtons();
     } else if (data.isStaff && pendingCount > 0) {
@@ -2348,8 +3722,10 @@
       switch (view) {
         case 'onboarding': return renderOnboardingView();
         case 'stream': return await renderStreamView();
+        case 'feed': return await renderAllClubsFeedView();
         case 'library': return await renderLibraryView();
         case 'discussions': return await renderDiscussionsView(param);
+        case 'calendar': return await renderCalendarView();
         case 'club': return await renderClubProfileView();
         case 'clubs': return await renderClubsDirectoryView();
         case 'profile': return await renderProfileView(param);

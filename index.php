@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="icons/sb.jpg">
   <link rel="apple-touch-icon" href="icons/sb.jpg">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-  <link rel="stylesheet" href="css/spa.css?v=5">
+  <link rel="stylesheet" href="css/spa.css?v=11">
 </head>
 <body>
   <div id="mobile-topbar" class="mobile-topbar hidden"></div>
@@ -24,6 +24,6 @@
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-stack"></div>
 
-  <script src="js/app.js?v=7"></script>
+  <script src="js/app.js?v=12"></script>
 </body>
 </html>

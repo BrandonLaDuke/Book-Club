@@ -106,6 +106,7 @@ try {
             `userId` INT NOT NULL,
             `uidUsers` VARCHAR(255) NOT NULL,
             `title` VARCHAR(255) NOT NULL,
+            `flair` VARCHAR(60) NOT NULL DEFAULT '',
             `body` TEXT NOT NULL,
             `isPinned` TINYINT(1) NOT NULL DEFAULT 0,
             `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -117,10 +118,23 @@ try {
         CREATE TABLE IF NOT EXISTS `discussionReplies` (
             `replyId` INT AUTO_INCREMENT PRIMARY KEY,
             `threadId` INT NOT NULL,
+            `parentReplyId` INT NULL DEFAULT NULL,
             `userId` INT NOT NULL,
             `uidUsers` VARCHAR(255) NOT NULL,
             `body` TEXT NOT NULL,
             `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `discussionVotes` (
+            `voteId` INT AUTO_INCREMENT PRIMARY KEY,
+            `targetType` VARCHAR(16) NOT NULL,
+            `targetId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `vote` TINYINT NOT NULL,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY `unique_disc_vote` (`targetType`, `targetId`, `userId`)
         ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
     ");
 
@@ -151,6 +165,7 @@ try {
             `chapter` VARCHAR(255) NOT NULL DEFAULT '',
             `pageNumber` INT NOT NULL DEFAULT 0,
             `customGoal` VARCHAR(255) NOT NULL DEFAULT 'Set Goal',
+            `goalDueDate` DATE NULL DEFAULT NULL,
             `readingStatus` TINYINT(1) NOT NULL DEFAULT 2,
             `groupPicture` VARCHAR(512) NOT NULL DEFAULT '',
             `groupPhotoPosition` VARCHAR(50) NOT NULL DEFAULT 'center',
@@ -213,10 +228,40 @@ try {
     ");
 
     $conn->exec("
+        CREATE TABLE IF NOT EXISTS `clubEvents` (
+            `eventId` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubId` INT NOT NULL,
+            `createdBy` INT NOT NULL,
+            `title` VARCHAR(255) NOT NULL,
+            `eventType` VARCHAR(30) NOT NULL DEFAULT 'meeting',
+            `meetingMode` VARCHAR(30) NOT NULL DEFAULT 'zoom',
+            `meetingUrl` VARCHAR(512) NOT NULL DEFAULT '',
+            `location` VARCHAR(255) NOT NULL DEFAULT '',
+            `description` TEXT,
+            `startsAt` DATETIME NOT NULL,
+            `endsAt` DATETIME NULL DEFAULT NULL,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `clubEventRsvps` (
+            `rsvpId` INT AUTO_INCREMENT PRIMARY KEY,
+            `eventId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `status` VARCHAR(20) NOT NULL DEFAULT 'going',
+            `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY `unique_event_user` (`eventId`, `userId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
         CREATE TABLE IF NOT EXISTS `posts` (
             `postId` INT AUTO_INCREMENT PRIMARY KEY,
             `clubId` INT NOT NULL DEFAULT 1,
             `uidUsers` VARCHAR(255) NOT NULL,
+            `postType` VARCHAR(32) NOT NULL DEFAULT 'user',
+            `postMeta` TEXT,
             `postText` TEXT,
             `postImg` VARCHAR(512) NOT NULL DEFAULT '',
             `yTVideo` VARCHAR(512) NOT NULL DEFAULT '',
@@ -289,7 +334,10 @@ try {
     // Incremental column migrations for existing databases
     $migrations = [
         ['books', 'clubId', "ALTER TABLE `books` ADD COLUMN `clubId` INT NOT NULL DEFAULT 1 AFTER `bookId`"],
+        ['books', 'goalDueDate', "ALTER TABLE `books` ADD COLUMN `goalDueDate` DATE NULL DEFAULT NULL AFTER `customGoal`"],
         ['posts', 'clubId', "ALTER TABLE `posts` ADD COLUMN `clubId` INT NOT NULL DEFAULT 1 AFTER `postId`"],
+        ['posts', 'postType', "ALTER TABLE `posts` ADD COLUMN `postType` VARCHAR(32) NOT NULL DEFAULT 'user' AFTER `uidUsers`"],
+        ['posts', 'postMeta', "ALTER TABLE `posts` ADD COLUMN `postMeta` TEXT AFTER `postType`"],
         ['users', 'displayPreference', "ALTER TABLE `users` ADD COLUMN `displayPreference` VARCHAR(20) NOT NULL DEFAULT 'username' AFTER `lastName`"],
         ['users', 'onboardingComplete', "ALTER TABLE `users` ADD COLUMN `onboardingComplete` TINYINT(1) NOT NULL DEFAULT 0 AFTER `displayPreference`"],
         ['users', 'profileLinks', "ALTER TABLE `users` ADD COLUMN `profileLinks` TEXT AFTER `goodreads`"],
@@ -301,6 +349,8 @@ try {
         ['clubs', 'discordSettings', "ALTER TABLE `clubs` ADD COLUMN `discordSettings` TEXT AFTER `discordWebhookUrl`"],
         ['clubs', 'clubBannerUrl', "ALTER TABLE `clubs` ADD COLUMN `clubBannerUrl` VARCHAR(512) NOT NULL DEFAULT '' AFTER `discordSettings`"],
         ['clubs', 'clubIcon', "ALTER TABLE `clubs` ADD COLUMN `clubIcon` VARCHAR(512) NOT NULL DEFAULT '' AFTER `clubBannerUrl`"],
+        ['discussionThreads', 'flair', "ALTER TABLE `discussionThreads` ADD COLUMN `flair` VARCHAR(60) NOT NULL DEFAULT '' AFTER `title`"],
+        ['discussionReplies', 'parentReplyId', "ALTER TABLE `discussionReplies` ADD COLUMN `parentReplyId` INT NULL DEFAULT NULL AFTER `threadId`"],
     ];
 
     $colCheck = $conn->prepare("
