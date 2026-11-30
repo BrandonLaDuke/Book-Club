@@ -4,12 +4,21 @@
   <?php if (isset($_SESSION['userId'])) { ?>
 
     <div class="member-list sb-container">
-      <h2>Members</h2>
+      <?php if (!$activeClub) { ?>
+        <h2>Members</h2>
+        <p>Join or create a book club to view its members. <a href="clubs.php" class="library-btn">Go to Clubs</a></p>
+      <?php } else { ?>
+      <h2><?php echo htmlspecialchars($activeClub['clubName']); ?> — Members</h2>
       <div>
       <?php
 
-      $sql = "SELECT * FROM users WHERE active = 1 ORDER BY uidUsers ASC;";
-      $stmt = $conn->query($sql);
+      $sql = "SELECT u.*, cm.role
+              FROM users u
+              INNER JOIN clubMembers cm ON u.idUsers = cm.userId
+              WHERE cm.clubId = ? AND u.active = 1
+              ORDER BY (cm.role = 'admin') DESC, u.uidUsers ASC;";
+      $stmt = $conn->prepare($sql);
+      $stmt->execute([(int) $activeClub['clubId']]);
       while ($row = $stmt->fetch(PDO::FETCH_ASSOC)) { ?>
 
           <div class="usercard">
@@ -19,6 +28,9 @@
           <?php  } else { ?>
             <p class="card__name"><?php echo $row['uidUsers'] ?></p>
           <?php } ?>
+            <?php if ($row['role'] === 'admin') { ?>
+              <span class="club-badge club-badge--admin">Club Admin</span>
+            <?php } ?>
             <p class="lastLogin">Active: <?php echo timeElapsed($row['lastLogin']) ?></p>
             <a href="profile.php?user=<?php echo $row['uidUsers'] ?>" class="library-btn">View Profile</a>
             <br>
@@ -30,6 +42,7 @@
 
       ?>
       </div>
+      <?php } ?>
     </div>
   <?php } else {
     header("Location: index.php");

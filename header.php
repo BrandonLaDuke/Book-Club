@@ -1,4 +1,5 @@
 <?php include_once 'includes/dbh.inc.php';
+      include_once 'includes/club-context.inc.php';
       require 'includes/timeElapsed.inc.php';
 session_start();
 $cookie = isset($_COOKIE['rememberme']) ? $_COOKIE['rememberme'] : '';
@@ -26,7 +27,13 @@ $cookie = isset($_COOKIE['rememberme']) ? $_COOKIE['rememberme'] : '';
             exit();
           }
         }
-    } ?>
+    }
+$userClubs = [];
+$activeClub = null;
+if (isset($_SESSION['userId'])) {
+    $userClubs = getUserClubs($conn, (int) $_SESSION['userId']);
+    $activeClub = getActiveClub($conn, (int) $_SESSION['userId']);
+} ?>
 
 <!DOCTYPE html>
 <html lang="en" dir="ltr">
@@ -214,12 +221,33 @@ if ($_SESSION['admin']) { ?>
     </div>
     <div class="wrapper" augmented-ui="tl-clip br-clip tr-clip-x exe">
         <div class="head-container">
-          <h1 id="logo"><a href="index.php">Spineless Bound</a></h1>
+          <h1 id="logo"><a href="index.php"><?php echo ($activeClub) ? htmlspecialchars($activeClub['clubName']) : 'Spineless Bound'; ?></a></h1>
           <?php if (isset($_SESSION['userId'])) { ?>
+            <div class="club-switcher-bar">
+              <?php if (!empty($userClubs)) { ?>
+                <form action="includes/club-action.inc.php" method="post" class="club-switcher-form">
+                  <input type="hidden" name="returnTo" value="../<?php echo htmlspecialchars(basename($_SERVER['PHP_SELF'])); ?>">
+                  <input type="hidden" name="switch-club" value="1">
+                  <label for="club-switcher-select" class="club-switcher-label">Club:</label>
+                  <select id="club-switcher-select" name="clubId" onchange="this.form.submit()" class="club-switcher-select">
+                    <?php foreach ($userClubs as $c) { ?>
+                      <option value="<?php echo (int) $c['clubId']; ?>" <?php echo ($activeClub && (int) $activeClub['clubId'] === (int) $c['clubId']) ? 'selected' : ''; ?>>
+                        <?php echo htmlspecialchars($c['clubName']); ?><?php echo $c['isPrivate'] ? ' (Private)' : ''; ?>
+                      </option>
+                    <?php } ?>
+                  </select>
+                </form>
+              <?php } ?>
+              <a href="clubs.php" class="club-switcher-manage">Manage / Join Clubs</a>
+            </div>
             <nav class="nav">
               <a href="index.php" class="nav__link" id="nav__link__home">
                 <i class="material-icons nav__icon">home</i>
                 <span class="nav__text">Home</span>
+              </a>
+              <a href="clubs.php" class="nav__link" id="nav__link__clubs">
+                <i class="material-icons nav__icon">groups</i>
+                <span class="nav__text">Clubs</span>
               </a>
               <a href="members.php" class="nav__link" id="nav__link__members">
                 <i class="material-icons nav__icon">people</i>

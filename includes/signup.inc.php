@@ -1,6 +1,15 @@
 <?php
 // ini_set('display_errors', 'On');
 // error_reporting(E_ALL);
+if (session_status() === PHP_SESSION_NONE) {
+  session_start();
+}
+
+$host = $_SERVER['HTTP_HOST'] ?? '';
+$isLocalhost = in_array($host, ['localhost', '127.0.0.1'], true)
+  || str_starts_with($host, 'localhost:')
+  || str_starts_with($host, '127.0.0.1:');
+
 if (isset($_POST['signup-submit'])) {
   require 'dbh.inc.php';
 
@@ -26,24 +35,6 @@ if (isset($_POST['signup-submit'])) {
   $emailp = isset($_POST['mail']) ? trim($_POST['mail']) : null;
   $endpoint = "";
   $notiEmail = 1;
-
-  // List of allowed domains
-  $allowed = [
-      'sullivan.edu',
-      'my.sullivan.edu',
-      'sctd.edu',
-      'my.sctd.edu',
-      'spencerian.edu',
-      'my.spencerian.edu'
-  ];
-  if (filter_var($emailp, FILTER_VALIDATE_EMAIL)) {
-    $parts = explode('@', $emailp);
-    $domain = array_pop($parts);
-    if (!in_array($domain,$allowed)) {
-      header("Location: ../index.php?error=invalidmaildomain&uid=".$username."#createAccount");
-      exit();
-    }
-  }
 
   if (empty($username) || empty($email) || empty($password) || empty($passwordRepeat)) {
     header("Location: ../index.php?error=emptyfields&uid=".$username."&mail=".$email);
@@ -90,29 +81,30 @@ if (isset($_POST['signup-submit'])) {
           $msg = 'Your account has been made, <br /> please verify it by clicking the activation link that has been send to your email.';
           // Send verification link by email
           $to = $email;
-          $subject = 'Signup Verification | Spineless Bound';
+          $subject = 'Signup Verification | Spineless Bound Book Clubs';
           $message = '
 
-          Thanks for signing up to be a member of Spineless Bound, the Sullivan University Bookclub!
-          Your account has been created, you can login with the following credentials after you have activated your account by clicking the url below.
+          Thanks for signing up for Spineless Bound Book Clubs!
+          Your account has been created. You can login with your credentials after activating your account by clicking the link below.
 
           --------------------------------------
-          Username: '.$email.'
-          Password: '.$password.'
+          Username: '.$username.'
+          Email: '.$email.'
           --------------------------------------
 
           Please click this link to activate your account:
           https://www.spinelessbound.com/verify.php?email='.$email.'&hash='.$hash.'
 
-          Spineless Bound
-          Sullivan University
-          2222 Wendell Ave
-          Louisville, KY 40205
+          Spineless Bound Book Clubs
           '; // End message
           $headers = 'From:noreply@spinelessbound.com' . "\r\n"; // Set from headers
-          mail($to, $subject, $message, $headers); // Send our email
+          if ($isLocalhost) {
+            $_SESSION['dev_verify_link'] = 'verify.php?email=' . urlencode($email) . '&hash=' . urlencode($hash);
+          } else {
+            mail($to, $subject, $message, $headers); // Send our email
+          }
           // End email
-          header("Location: ../index.php?success=signup&mail=" . $to);
+          header("Location: ../index.php?success=signup&mail=" . urlencode($to));
         }
       }
     } catch (PDOException $e) {
@@ -163,9 +155,13 @@ if (isset($_POST['signup-submit'])) {
           Louisville, KY 40205
           '; // End message
           $headers = 'From:noreply@spinelessbound.com' . "\r\n"; // Set from headers
-          mail($to, $subject, $message, $headers); // Send our email
+          if ($isLocalhost) {
+            $_SESSION['dev_reset_link'] = 'passwordreset.php?passwordreset=' . urlencode($email) . '&idUsers=' . urlencode($username) . '&hash=' . urlencode($hash) . '&uid=' . urlencode($uid);
+          } else {
+            mail($to, $subject, $message, $headers); // Send our email
+          }
           // End email
-          header("Location: ../index.php?success=pwdmessagesent&email=$email");
+          header("Location: ../index.php?success=pwdmessagesent&email=" . urlencode($email));
         } catch (PDOException $e) {
           header("Location: ../index.php?error=sqlerror");
           exit();

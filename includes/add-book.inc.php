@@ -1,10 +1,19 @@
 <?php
 ini_set('display_errors', 'On');
 error_reporting(E_ALL);
+session_start();
 
 if (isset($_POST['add-book-submit'])) {
 
   require 'dbh.inc.php';
+  require_once 'club-context.inc.php';
+
+  $activeClub = isset($_SESSION['userId']) ? getActiveClub($conn, (int) $_SESSION['userId']) : null;
+  if (!$activeClub) {
+    header("Location: ../clubs.php");
+    exit();
+  }
+  $clubId = (int) $activeClub['clubId'];
 
   $booktitle = $_POST['booktitle'];
   $author = $_POST['author'];
@@ -41,7 +50,7 @@ if (isset($_POST['add-book-submit'])) {
     header("Location: ../library.php?queue&error=emptyfields&booktitle=".$booktitle."&author=".$author."&chosenby=".$chosenby);
     exit();
   } else {
-    $sql = "INSERT INTO books (bookTitle, bookAuthor, chosenBy, coverArtURL, chapter, pageNumber, customGoal, readingStatus, groupPicture, whereToBuy, bookDescription) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    $sql = "INSERT INTO books (clubId, bookTitle, bookAuthor, chosenBy, coverArtURL, chapter, pageNumber, customGoal, readingStatus, groupPicture, whereToBuy, bookDescription) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
     try {
       $stmt = $conn->prepare($sql);
       if (in_array($coverartActualExt, $allowed)) {
@@ -68,7 +77,7 @@ if (isset($_POST['add-book-submit'])) {
         header("Location: ../library.php?queue&error=invalidFileType");
         exit();
       }
-      $stmt->execute([$booktitle, $author, $chosenby, $coverArtUrl, $chapter, $pageNumber, $customGoal, $readingStatus, $groupPicture, $whereToBuy, $description]);
+      $stmt->execute([$clubId, $booktitle, $author, $chosenby, $coverArtUrl, $chapter, $pageNumber, $customGoal, $readingStatus, $groupPicture, $whereToBuy, $description]);
       header("Location: ../library.php?startbook&success=addBook&bookTitle=$booktitle");
     } catch (PDOException $e) {
       header("Location: ../library.php?queue&error=sqlerror");
@@ -79,6 +88,14 @@ if (isset($_POST['add-book-submit'])) {
     $conn = null;
   } else if (isset($_POST['start-reading'])) {
     require 'dbh.inc.php';
+    require_once 'club-context.inc.php';
+
+    $activeClub = isset($_SESSION['userId']) ? getActiveClub($conn, (int) $_SESSION['userId']) : null;
+    if (!$activeClub || !isClubAdmin($conn, (int) $_SESSION['userId'], (int) $activeClub['clubId'])) {
+      header("Location: ../library.php?startbook&error=notauthorized");
+      exit();
+    }
+    $clubId = (int) $activeClub['clubId'];
 
     $idbook = $_POST['bookId'];
     $booktitle = $_POST['booktitle'];
@@ -89,19 +106,19 @@ if (isset($_POST['add-book-submit'])) {
     // Currenty Reading = 1
     // Reading Queue = 2
 
-    //Update $previousBook to $previousBookNewStatus
+    //Update $previousBook to $previousBookNewStatus for this club only
     try {
       $sqlR = "UPDATE books
       SET readingStatus = ?
-      WHERE readingStatus = ?";
+      WHERE readingStatus = ? AND clubId = ?";
       $stmtR = $conn->prepare($sqlR);
-      $stmtR->execute([$previousBookNewStatus, $previousBook]);
+      $stmtR->execute([$previousBookNewStatus, $previousBook, $clubId]);
 
       $sql = "UPDATE books
       SET readingStatus = ?
-      WHERE bookId = ?";
+      WHERE bookId = ? AND clubId = ?";
       $stmt = $conn->prepare($sql);
-      $stmt->execute([$readingStatus, $idbook]);
+      $stmt->execute([$readingStatus, $idbook, $clubId]);
 
       //Add Bookworm here
 

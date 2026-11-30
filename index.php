@@ -49,11 +49,19 @@ if (isset($_GET['error'])) {
   } else if ($_GET['success'] == "readingGoal") {
     echo '<p class="bookworm-msg success">You updated the reading goal! I\'ll be sure to let everyone know about it in Discord!</p>';
   } else if ($_GET['success'] == "pwdmessagesent") {
-    echo '<p class="bookworm-msg success">I sent a password reset link to '.$_GET['email'].'. It may take a few minutes to arrive in your inbox.</p>';
+    echo '<p class="bookworm-msg success">I sent a password reset link to '.htmlspecialchars($_GET['email'] ?? '').'. It may take a few minutes to arrive in your inbox.</p>';
+    if (!empty($_SESSION['dev_reset_link'])) {
+      echo '<p class="bookworm-msg announcement"><strong>Localhost Testing:</strong> Email is disabled locally. <a href="' . htmlspecialchars($_SESSION['dev_reset_link']) . '">Click here to reset your password</a>.</p>';
+      unset($_SESSION['dev_reset_link']);
+    }
   } else if ($_GET['success'] == "passwordreset") {
     echo '<p class="bookworm-msg success">Yahoo! Your password has been updated.</p>';
   } else if ($_GET['success'] == "signup") {
-    echo '<p class="bookworm-msg success">Yay! Your accound has been created successfully!<br>Please verify it by clicking the activation link that has been sent to your Sullivan email.</p>';
+    echo '<p class="bookworm-msg success">Yay! Your account has been created successfully!<br>Please verify it by clicking the activation link that has been sent to your email.</p>';
+    if (!empty($_SESSION['dev_verify_link'])) {
+      echo '<p class="bookworm-msg announcement"><strong>Localhost Testing:</strong> Email is disabled locally. <a href="' . htmlspecialchars($_SESSION['dev_verify_link']) . '">Click here to verify your account</a>.</p>';
+      unset($_SESSION['dev_verify_link']);
+    }
   } else if ($_GET['success'] == "postdeleted") {
     echo '<p class="bookworm-msg success">The post has been deleted.</p>';
   }
@@ -64,38 +72,39 @@ if (isset($_GET['error'])) {
    ?>
   <?php if (isset($_SESSION['userId'])) { ?>
 
-    <div class="link-container">
-      <div class="link-flex">
-        <a class="link-tile" href="http://library.sullivan.edu/">
-          <h3>Sullivan Library</h3>
-          <!-- <p>library.sullivan.edu</p> -->
-        </a>
-        <a class="link-tile" href="https://sullivan.blackboard.com">
-          <h3>Blackboard</h3>
-          <!-- <p>sullivan.blackboard.com</p> -->
-        </a>
-        <a class="link-tile" href="https://my.sullivan.edu">
-          <h3>Student Portal</h3>
-          <!-- <p>my.sullivan.edu</p> -->
-        </a>
-        <a class="link-tile" href="http://mail.sullivan.edu">
-          <h3>Sullivan Email</h3>
-          <!-- <p>mail.sullivan.edu</p> -->
-        </a>
-        <a class="link-tile" href="https://desktop.sullivan.edu">
-          <h3>Virutal Desktop</h3>
-          <!-- <p>desktop.sullivan.edu</p> -->
-        </a>
+    <?php if (!$activeClub) { ?>
+      <div class="sb-container clubs-onboarding">
+        <h2>Welcome! You're not in a book club yet.</h2>
+        <p>Create your own book club, browse public clubs, or join a private club with an invite code.</p>
+        <div class="clubs-onboarding__actions">
+          <a class="library-btn" href="clubs.php">Browse &amp; Create Book Clubs</a>
+        </div>
+        <form action="includes/club-action.inc.php" method="post" class="club-form clubs-onboarding__invite">
+          <label for="quickInviteCode">Have a private club invite code?</label>
+          <div class="clubs-onboarding__invite-row">
+            <input type="text" id="quickInviteCode" name="inviteCode" placeholder="Enter invite code" required>
+            <button type="submit" name="join-invite-code" class="library-btn">Join Club</button>
+          </div>
+        </form>
+      </div>
+    <?php } else { ?>
+    <div class="sb-container active-club-banner">
+      <div>
+        <h2><?php echo htmlspecialchars($activeClub['clubName']); ?></h2>
+        <?php if (!empty($activeClub['clubDescription'])) { ?>
+          <p><?php echo htmlspecialchars($activeClub['clubDescription']); ?></p>
+        <?php } ?>
+      </div>
+      <div class="active-club-banner__meta">
+        <span class="club-badge <?php echo $activeClub['isPrivate'] ? 'club-badge--private' : 'club-badge--public'; ?>">
+          <?php echo $activeClub['isPrivate'] ? 'Private Club' : 'Public Club'; ?>
+        </span>
+        <a href="clubs.php" class="club-btn-secondary">Switch / Manage Clubs</a>
       </div>
     </div>
     <section id="bladeUI_grid">
 
       <div class="currentlyReading">
-        <div class="header-feature">
-          <h1>Keep in touch!</h1>
-          <h2>Realtime discussion and Virutual Book Club</h2>
-          <a class="discord btn lined-thin" href="https://discord.gg/dGEkmFC">Join our discord</a>
-        </div>
         <?php require "currentlyReading.php"; ?>
       </div>
       <div class="stream">
@@ -109,6 +118,7 @@ if (isset($_GET['error'])) {
       </div>
 
     </section>
+    <?php } ?>
 
 
 
@@ -185,11 +195,11 @@ if (isset($_GET['error'])) {
           <div class="welcome-box__container">
             <div class="welcome-box">
               <h2>Create an account</h2>
-              <h3>Sign up with your Sullivan University email</h3>
+              <h3>Sign up to create or join a book club</h3>
               <a name="createAccount"></a>
               <form class="signup" action="includes/signup.inc.php" method="post">
-                <input type="text" name="uid" placeholder="Username or Sullivan ID" value="<?php echo $userN; ?>">
-                <input type="text" name="mail" placeholder="Sullivan E-mail" value="<?php echo $emailN ?>">
+                <input type="text" name="uid" placeholder="Username" value="<?php echo $userN ?? ''; ?>">
+                <input type="text" name="mail" placeholder="E-mail" value="<?php echo $emailN ?? ''; ?>">
                 <input type="password" name="pwd" placeholder="Password">
                 <input type="password" name="pwd-repeat" placeholder="Repeat password">
                 <button class="library-btn" type="submit" name="signup-submit">Signup</button>

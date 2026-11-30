@@ -1,6 +1,8 @@
 <?php
-$sqlUp = "SELECT * FROM books WHERE readingStatus = 2 ORDER BY bookId ASC;";
-$stmtUp = $conn->query($sqlUp);
+$nextClubId = $activeClub ? (int) $activeClub['clubId'] : 0;
+$sqlUp = "SELECT * FROM books WHERE readingStatus = 2 AND clubId = ? ORDER BY bookId ASC;";
+$stmtUp = $conn->prepare($sqlUp);
+$stmtUp->execute([$nextClubId]);
 if ($rowUp = $stmtUp->fetch(PDO::FETCH_ASSOC)) { ?>
   <?php
   $profilesql1 = "SELECT *

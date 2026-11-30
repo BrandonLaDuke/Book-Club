@@ -2554,3 +2554,348 @@ button {
   display: flex;
 }
 .showBlock {display: block;}
+
+
+/* =========================
+   Multi-Club Styles
+   ========================= */
+.club-switcher-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0 12px 0;
+}
+
+.club-switcher-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.club-switcher-label {
+  font-size: 0.9rem;
+  color: var(--layer4);
+}
+
+.club-switcher-select {
+  background-color: var(--layer3);
+  color: var(--text-color);
+  border: 1px solid #ffffff22;
+  border-radius: 6px;
+  padding: 6px 10px;
+  font-size: 0.95rem;
+}
+
+.club-switcher-manage {
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.club-switcher-manage:hover {
+  text-decoration: underline;
+}
+
+.active-club-banner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  background-color: var(--box-color);
+  padding: 16px 20px;
+  border-radius: 10px;
+  margin-bottom: 18px;
+}
+
+.active-club-banner h2 {
+  margin: 0 0 4px 0;
+}
+
+.active-club-banner p {
+  margin: 0;
+  color: var(--layer4);
+}
+
+.active-club-banner__meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.clubs-onboarding {
+  background-color: var(--box-color);
+  padding: 28px;
+  border-radius: 12px;
+  max-width: 640px;
+  margin: 24px auto;
+  text-align: center;
+}
+
+.clubs-onboarding__actions {
+  margin: 18px 0;
+}
+
+.clubs-onboarding__invite {
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid #ffffff22;
+}
+
+.clubs-onboarding__invite-row {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  margin-top: 8px;
+}
+
+.clubs-page {
+  max-width: 1100px;
+  margin: 0 auto;
+  padding-bottom: 40px;
+}
+
+.clubs-section {
+  margin-bottom: 32px;
+}
+
+.clubs-empty {
+  color: var(--layer4);
+}
+
+.clubs-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 16px;
+}
+
+.club-card {
+  background-color: var(--box-color);
+  border: 1px solid #ffffff1a;
+  border-radius: 10px;
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.club-card--active {
+  border-color: var(--accent);
+}
+
+.club-card__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.club-card__header h4 {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.club-card__desc {
+  margin: 0;
+  color: var(--layer4);
+  font-size: 0.95rem;
+}
+
+.club-card__meta {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--layer4);
+}
+
+.club-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.club-card__actions .library-btn {
+  font-size: 0.95rem;
+  padding: 8px 14px;
+}
+
+.club-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.club-badge {
+  display: inline-block;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+
+.club-badge--public {
+  background-color: #1eadf033;
+  color: #6fd3ff;
+}
+
+.club-badge--private {
+  background-color: #ff990033;
+  color: #ffc266;
+}
+
+.club-badge--admin {
+  background-color: #9b59b633;
+  color: #d7a1f9;
+}
+
+.club-badge--active {
+  background-color: #0afb6033;
+  color: var(--accent);
+}
+
+.club-badge--pending {
+  background-color: #ffffff22;
+  color: var(--white);
+  padding: 6px 12px;
+}
+
+.club-btn-secondary {
+  background: transparent;
+  color: var(--text-color);
+  border: 1px solid #ffffff44;
+  border-radius: 50px;
+  padding: 7px 14px;
+  font-size: 0.9rem;
+  text-decoration: none;
+}
+
+.club-btn-secondary:hover {
+  border-color: var(--white);
+}
+
+.club-admin-box {
+  margin-top: 10px;
+  padding-top: 12px;
+  border-top: 1px solid #ffffff1a;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.club-invite-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.club-invite-row code {
+  background-color: var(--layer1);
+  padding: 3px 8px;
+  border-radius: 4px;
+  color: var(--accent);
+  font-weight: bold;
+  letter-spacing: 1px;
+}
+
+.club-btn-small {
+  background-color: var(--layer3);
+  color: var(--text-color);
+  border: 1px solid #ffffff22;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+
+.club-requests {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.club-request-item {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background-color: var(--layer3);
+  padding: 8px 10px;
+  border-radius: 6px;
+}
+
+.club-request-buttons {
+  display: flex;
+  gap: 6px;
+}
+
+.club-btn-approve {
+  background-image: var(--good-button-bkg);
+  color: var(--black);
+  border: none;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-weight: 600;
+}
+
+.club-btn-reject {
+  background-image: var(--bad-button-bkg);
+  color: var(--white);
+  border: none;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-weight: 600;
+}
+
+.clubs-forms-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 20px;
+  margin-bottom: 32px;
+}
+
+.club-form-card {
+  background-color: var(--box-color);
+  border: 1px solid #ffffff1a;
+  border-radius: 10px;
+  padding: 20px;
+}
+
+.club-form-card h3 {
+  margin-top: 0;
+}
+
+.club-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.club-form label {
+  font-size: 0.9rem;
+  color: var(--layer4);
+}
+
+.club-form input[type="text"],
+.club-form textarea,
+.club-form select {
+  background-color: var(--layer3);
+  color: var(--text-color);
+  border: 1px solid #ffffff22;
+  border-radius: 6px;
+  padding: 10px;
+  font-size: 0.95rem;
+}
+
+.club-form .library-btn {
+  align-self: flex-start;
+  font-size: 1rem;
+  padding: 8px 18px;
+  margin-top: 4px;
+}

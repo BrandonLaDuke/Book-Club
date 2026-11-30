@@ -1,6 +1,9 @@
 
-  <?php $sql = "SELECT * FROM books WHERE readingStatus = 1;";
-  $stmt = $conn->query($sql);
+  <?php
+  $curClubId = $activeClub ? (int) $activeClub['clubId'] : 0;
+  $sql = "SELECT * FROM books WHERE readingStatus = 1 AND clubId = ?;";
+  $stmt = $conn->prepare($sql);
+  $stmt->execute([$curClubId]);
   if ($row = $stmt->fetch(PDO::FETCH_ASSOC)) { ?>
   <h4>Currently Reading</h4>
   <div class="currenty-reading">

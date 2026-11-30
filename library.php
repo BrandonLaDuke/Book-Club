@@ -18,7 +18,14 @@
 } ?>
 <main class="sb-container">
 <?php if (isset($_SESSION['userId'])) { ?>
-  <h2 class="head-txt">Library</h2>
+  <?php if (!$activeClub) { ?>
+    <h2 class="head-txt">Library</h2>
+    <p>Join or create a book club to browse and add books. <a href="clubs.php" class="library-btn">Go to Clubs</a></p>
+  <?php } else {
+    $activeClubId = (int) $activeClub['clubId'];
+    $canManageBooks = isClubAdmin($conn, (int) $_SESSION['userId'], $activeClubId);
+  ?>
+  <h2 class="head-txt"><?php echo htmlspecialchars($activeClub['clubName']); ?> — Library</h2>
   
 
   <div class="lib-buttons">
@@ -42,8 +49,9 @@
   <div class="selectBookGrid book-grid">
     <!-- Select a book to start -->
     <?php
-      $getQueueOfBooks = "SELECT * FROM books WHERE readingStatus = 2";
-      $queueStmt = $conn->query($getQueueOfBooks);
+      $getQueueOfBooks = "SELECT * FROM books WHERE readingStatus = 2 AND clubId = ?";
+      $queueStmt = $conn->prepare($getQueueOfBooks);
+      $queueStmt->execute([$activeClubId]);
       $queueBooks = $queueStmt->fetchAll(PDO::FETCH_ASSOC);
       $queueMatch = false;
       if (count($queueBooks) > 0) {
@@ -69,10 +77,10 @@
             }?>
 
           </a>
-          <?php if ($_SESSION['admin']) { ?>
+          <?php if ($canManageBooks) { ?>
           <form class="selectBookForm" action="includes/add-book.inc.php" method="post">
             <input type="hidden" name="bookId" value="<?php echo $queueBook['bookId']; ?>">
-            <input type="hidden" name="booktitle" value="<?php echo $queueBook['booktitle']; ?>">
+            <input type="hidden" name="booktitle" value="<?php echo htmlspecialchars($queueBook['bookTitle']); ?>">
             <button type="submit" name="start-reading">Start Reading</button>
           </form>
         <?php } ?>
@@ -91,9 +99,10 @@
     <!-- Logged In View -->
         <?php $sql = "SELECT *
         FROM books
-        WHERE readingStatus = 0
+        WHERE readingStatus = 0 AND clubId = ?
         ORDER BY bookId DESC;";
-        $stmt = $conn->query($sql);
+        $stmt = $conn->prepare($sql);
+        $stmt->execute([$activeClubId]);
         $books = $stmt->fetchAll(PDO::FETCH_ASSOC); ?>
 
         <div class="book-grid">
@@ -148,6 +157,7 @@
 
 
     <!-- End Logged In View -->
+  <?php } ?>
 
   <?php } else {
 

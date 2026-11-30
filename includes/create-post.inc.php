@@ -1,17 +1,26 @@
 <?php
 ini_set('display_errors', 'On');
 error_reporting(E_ALL);
+session_start();
 if (isset($_POST['post'])) {
   require 'dbh.inc.php';
+  require_once 'club-context.inc.php';
+
+  $activeClub = isset($_SESSION['userId']) ? getActiveClub($conn, (int) $_SESSION['userId']) : null;
+  if (!$activeClub) {
+    header("Location: ../clubs.php");
+    exit();
+  }
+  $clubId = (int) $activeClub['clubId'];
 
   // GET Variables
   $username = $_POST['userUid'];
 
   $posttext = $_POST['posttext'];
-  $postimage = $_POST['postimage'];
-  $youtube = $_POST['YouTube'];
-  $vimeo = $_POST['Vimeo'];
-  $fbvideo = $_POST['FBVideo'];
+  $postimage = $_POST['postimage'] ?? '';
+  $youtube = $_POST['YouTube'] ?? '';
+  $vimeo = $_POST['Vimeo'] ?? '';
+  $fbvideo = $_POST['FBVideo'] ?? '';
 
 // Remove as support grows
 
@@ -21,7 +30,7 @@ if (isset($_POST['post'])) {
   $likenum = 0;
 
 
-  $sql = "INSERT INTO posts (uidUsers, postText, postImg, yTVideo, likeNumPost) VALUES (?, ?, ?, ?, ?)";
+  $sql = "INSERT INTO posts (clubId, uidUsers, postText, postImg, yTVideo, likeNumPost) VALUES (?, ?, ?, ?, ?, ?)";
   try {
     $stmt = $conn->prepare($sql);
     $postimage = $_FILES['postimage'];
@@ -63,7 +72,7 @@ if (isset($_POST['post'])) {
       $postimageUrl = "";
     }
 
-    $stmt->execute([$username, $posttext, $postimageUrl, $youtube, $likenum]);
+    $stmt->execute([$clubId, $username, $posttext, $postimageUrl, $youtube, $likenum]);
 
 
 

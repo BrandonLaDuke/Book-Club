@@ -49,6 +49,46 @@ try {
     ");
 
     $conn->exec("
+        CREATE TABLE IF NOT EXISTS `clubs` (
+            `clubId` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubName` VARCHAR(255) NOT NULL UNIQUE,
+            `clubSlug` VARCHAR(255) NOT NULL UNIQUE,
+            `clubDescription` TEXT,
+            `isPrivate` TINYINT(1) NOT NULL DEFAULT 0,
+            `inviteCode` VARCHAR(64) NOT NULL DEFAULT '',
+            `createdBy` INT NOT NULL DEFAULT 0,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        INSERT IGNORE INTO `clubs` (`clubId`, `clubName`, `clubSlug`, `clubDescription`, `isPrivate`, `inviteCode`, `createdBy`)
+        VALUES (1, 'Spineless Bound', 'spineless-bound', 'The original community book club.', 0, 'SPINELESS1', 0);
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `clubMembers` (
+            `membershipId` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `role` VARCHAR(20) NOT NULL DEFAULT 'member',
+            `joinedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY `unique_club_user` (`clubId`, `userId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `clubJoinRequests` (
+            `requestId` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `status` VARCHAR(20) NOT NULL DEFAULT 'pending',
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY `unique_club_request` (`clubId`, `userId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
         CREATE TABLE IF NOT EXISTS `announcements` (
             `idAnnouncement` INT AUTO_INCREMENT PRIMARY KEY,
             `announcement` TEXT,
@@ -67,6 +107,7 @@ try {
     $conn->exec("
         CREATE TABLE IF NOT EXISTS `books` (
             `bookId` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubId` INT NOT NULL DEFAULT 1,
             `bookTitle` VARCHAR(255) NOT NULL,
             `bookAuthor` VARCHAR(255) NOT NULL,
             `chosenBy` VARCHAR(255) NOT NULL,
@@ -105,6 +146,7 @@ try {
     $conn->exec("
         CREATE TABLE IF NOT EXISTS `posts` (
             `postId` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubId` INT NOT NULL DEFAULT 1,
             `uidUsers` VARCHAR(255) NOT NULL,
             `postText` TEXT,
             `postImg` VARCHAR(512) NOT NULL DEFAULT '',
@@ -174,6 +216,18 @@ try {
             `uidUsers` VARCHAR(255) NOT NULL
         ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
     ");
+
+    // Ensure clubId column exists on books and posts if upgrading from an older schema
+    $colCheck = $conn->prepare("
+        SELECT COUNT(*) FROM INFORMATION_SCHEMA.COLUMNS
+        WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND COLUMN_NAME = 'clubId'
+    ");
+    foreach (['books', 'posts'] as $table) {
+        $colCheck->execute([$dbName, $table]);
+        if ((int) $colCheck->fetchColumn() === 0) {
+            $conn->exec("ALTER TABLE `$table` ADD COLUMN `clubId` INT NOT NULL DEFAULT 1 AFTER `" . ($table === 'books' ? 'bookId' : 'postId') . "`");
+        }
+    }
 } catch (PDOException $e) {
     die("Connection failed: " . $e->getMessage());
 }

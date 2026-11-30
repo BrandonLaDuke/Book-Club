@@ -34,10 +34,14 @@
     <button class="postbox__submit library-btn" type="submit" name="post">Post</button>
   </form>
 
-  <?php $sql = "SELECT *
+  <?php
+  $streamClubId = $activeClub ? (int) $activeClub['clubId'] : 0;
+  $sql = "SELECT *
   FROM posts
+  WHERE clubId = ?
   ORDER BY postId DESC;";
-  $stmt = $conn->query($sql);
+  $stmt = $conn->prepare($sql);
+  $stmt->execute([$streamClubId]);
   $posts = $stmt->fetchAll(PDO::FETCH_ASSOC); ?>
   <div class="stream">
     <?php
