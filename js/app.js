@@ -343,6 +343,37 @@
     });
   }
 
+  function openAdultConfirmModal(clubName, onConfirmed) {
+    openModal('18+ Mature Club Confirmation', `
+      <div class="form-stack">
+        <p style="margin:0;font-size:0.92rem;color:#dbe2ee">
+          <strong>${esc(clubName || 'This book club')}</strong> is marked as an <span class="badge badge--adult" style="vertical-align:middle">18+</span> mature club.
+          Automatic language and mature-book moderation are disabled in 18+ clubs.
+        </p>
+        <div class="auth-legal-checks">
+          <label class="auth-check-label">
+            <input type="checkbox" id="confirm-age-18-cb" value="1">
+            <span>I confirm that I am at least <strong>18 years old</strong> and wish to access mature book club content.</span>
+          </label>
+        </div>
+        <div style="display:flex;gap:10px;justify-content:flex-end">
+          <button type="button" class="btn-secondary" id="cancel-age-18-btn">Cancel</button>
+          <button type="button" class="btn-gradient" id="submit-age-18-btn">Confirm 18+ &amp; Continue</button>
+        </div>
+      </div>
+    `, (close) => {
+      document.getElementById('cancel-age-18-btn').onclick = close;
+      document.getElementById('submit-age-18-btn').onclick = async () => {
+        if (!document.getElementById('confirm-age-18-cb').checked) {
+          toast('Please check the box confirming you are at least 18 years old.', true);
+          return;
+        }
+        close();
+        await onConfirmed();
+      };
+    });
+  }
+
   function openJitsiMeetingModal(roomName, title = 'Club Voice & Video Room') {
     const cleanRoom = String(roomName || '').replace(/[^a-zA-Z0-9_-]/g, '');
     if (!cleanRoom) return;
@@ -2211,6 +2242,13 @@
           <div id="work-fetch-status" style="font-size:0.8rem;color:var(--text-muted)"></div>
         </div>
 
+        ${!Number(state.activeClub?.isAdult) ? `
+          <div class="automod-notice">
+            <span class="material-icons-round" style="font-size:16px;color:var(--accent-cyan)">verified_user</span>
+            <span><strong>13+ Auto-Moderation Active:</strong> Mature/18+, Explicit, and Erotica books or fanfics are automatically filtered in this club.</span>
+          </div>
+        ` : ''}
+
         <form id="add-book-form" class="form-stack">
           <input type="hidden" name="coverArtUrl" id="book-cover-url-input" value="">
           <input type="hidden" name="workType" id="book-worktype-hidden" value="book">
@@ -3715,9 +3753,12 @@
         <div style="display:flex;align-items:flex-start;gap:18px;flex-wrap:wrap">
           ${renderClubIcon(c, 'lg')}
           <div>
-            <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
               <h2 class="page-title">${esc(c.clubName)}</h2>
               <span class="badge ${Number(c.isPrivate) ? 'badge--private' : 'badge--public'}">${Number(c.isPrivate) ? 'Private' : 'Public'}</span>
+              ${Number(c.isAdult)
+                ? `<span class="badge badge--adult" title="18+ Mature Club — Auto-Moderation Off">18+</span>`
+                : `<span class="badge badge--automod" title="13+ General Audiences — Auto-Moderation Active"><span class="material-icons-round" style="font-size:13px">verified_user</span>Auto-Mod</span>`}
             </div>
             <p class="page-subtitle" style="margin:0">${esc(c.clubDescription || 'A community book club.')}</p>
             <div class="stats-row">
@@ -3771,12 +3812,26 @@
               <label>Club Description</label>
               <textarea name="clubDescription" rows="2">${esc(c.clubDescription)}</textarea>
             </div>
-            <div class="field">
-              <label>Privacy</label>
-              <select name="isPrivate">
-                <option value="0" ${!Number(c.isPrivate) ? 'selected' : ''}>Public — Anyone can join immediately</option>
-                <option value="1" ${Number(c.isPrivate) ? 'selected' : ''}>Private — Requires invite code or admin approval</option>
-              </select>
+            <div class="field-row">
+              <div class="field">
+                <label>Privacy</label>
+                <select name="isPrivate" id="edit-club-privacy-select">
+                  <option value="0" ${!Number(c.isPrivate) ? 'selected' : ''} ${Number(c.isAdult) ? 'disabled' : ''}>Public — Anyone can join immediately</option>
+                  <option value="1" ${(Number(c.isPrivate) || Number(c.isAdult)) ? 'selected' : ''}>Private — Requires invite code or admin approval</option>
+                </select>
+                <div id="edit-club-privacy-hint" class="${Number(c.isAdult) ? '' : 'hidden'}" style="font-size:0.75rem;color:#ff8a95">18+ clubs must be Private.</div>
+              </div>
+              <div class="field">
+                <label>Age Rating &amp; Auto-Moderation</label>
+                <select name="isAdult" id="edit-club-adult-select">
+                  <option value="0" ${!Number(c.isAdult) ? 'selected' : ''}>13+ General Audiences (Auto-Moderation Enabled)</option>
+                  <option value="1" ${Number(c.isAdult) ? 'selected' : ''}>18+ Mature Club (Age-Gated, Auto-Moderation Off)</option>
+                </select>
+              </div>
+            </div>
+            <div class="field ${Number(c.isAdult) ? 'hidden' : ''}" id="edit-club-automod-words-field">
+              <label>Extra Blocked Words for Auto-Moderation (optional, comma-separated)</label>
+              <input type="text" name="autoModWords" value="${esc(c.autoModWords || '')}" placeholder="Built-in explicit language &amp; mature book filters are always active in 13+ clubs. Add extra words here...">
             </div>
             <div style="padding-top:12px;border-top:1px solid var(--border)" class="form-stack">
               <div>
@@ -4273,6 +4328,25 @@
         };
       }
 
+      const adultSel = document.getElementById('edit-club-adult-select');
+      const privSel = document.getElementById('edit-club-privacy-select');
+      const privHint = document.getElementById('edit-club-privacy-hint');
+      const autoModWordsField = document.getElementById('edit-club-automod-words-field');
+      if (adultSel) {
+        const syncEditAdultRules = () => {
+          const isAdultVal = adultSel.value === '1';
+          if (autoModWordsField) autoModWordsField.classList.toggle('hidden', isAdultVal);
+          if (privSel) {
+            const pubOpt = privSel.querySelector('option[value="0"]');
+            if (pubOpt) pubOpt.disabled = isAdultVal;
+            if (isAdultVal) privSel.value = '1';
+          }
+          if (privHint) privHint.classList.toggle('hidden', !isAdultVal);
+        };
+        adultSel.onchange = syncEditAdultRules;
+        syncEditAdultRules();
+      }
+
       document.getElementById('club-settings-form').onsubmit = async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
@@ -4325,16 +4399,26 @@
           },
         };
         fd.set('discordConfigJson', JSON.stringify(configObj));
-        try {
-          const res = await api('club_update', {
-            method: 'POST',
-            body: fd,
-            isFormData: true,
-          });
-          applyBootstrap(res);
-          toast('Club settings saved!');
-          renderClubProfileView();
-        } catch (err) { toast(err.message, true); }
+        const submitSettings = async (confirmAge18 = false) => {
+          if (confirmAge18) fd.set('confirmAge18', '1');
+          try {
+            const res = await api('club_update', {
+              method: 'POST',
+              body: fd,
+              isFormData: true,
+            });
+            applyBootstrap(res);
+            toast('Club settings saved!');
+            renderClubProfileView();
+          } catch (err) {
+            if (err.data && err.data.requiresAdultConfirm) {
+              openAdultConfirmModal(err.data.clubName || c.clubName, () => submitSettings(true));
+              return;
+            }
+            toast(err.message, true);
+          }
+        };
+        submitSettings(false);
       };
 
       $app.querySelectorAll('.member-role-select').forEach((sel) => {
@@ -4590,8 +4674,9 @@
                   ${renderClubIcon(c)}
                   <h4 style="margin:0;font-size:1.1rem">${esc(c.clubName)}</h4>
                 </div>
-                <div style="display:flex;gap:6px;flex-shrink:0">
+                <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">
                   ${Number(c.clubId) === activeId ? `<span class="badge badge--active">Active</span>` : ''}
+                  ${Number(c.isAdult) ? `<span class="badge badge--adult">18+</span>` : ''}
                   <span class="badge ${Number(c.isPrivate) ? 'badge--private' : 'badge--public'}">${Number(c.isPrivate) ? 'Private' : 'Public'}</span>
                 </div>
               </div>
@@ -4619,7 +4704,10 @@
                   ${renderClubIcon(c)}
                   <h4 style="margin:0;font-size:1.1rem">${esc(c.clubName)}</h4>
                 </div>
-                <span class="badge ${c.isPrivate ? 'badge--private' : 'badge--public'}" style="flex-shrink:0">${c.isPrivate ? 'Private' : 'Public'}</span>
+                <div style="display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end">
+                  ${Number(c.isAdult) ? `<span class="badge badge--adult">18+</span>` : ''}
+                  <span class="badge ${c.isPrivate ? 'badge--private' : 'badge--public'}">${c.isPrivate ? 'Private' : 'Public'}</span>
+                </div>
               </div>
               <p style="color:var(--text-muted);font-size:0.88rem;margin:0 0 12px">${esc(c.clubDescription || 'No description yet.')}</p>
               <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:14px">${c.memberCount} ${c.memberCount === 1 ? 'member' : 'members'}</div>
@@ -4649,16 +4737,45 @@
           <div class="field"><label>Description</label><textarea name="clubDescription" rows="3" placeholder="What does your club love reading?"></textarea></div>
           <div class="field">
             <label>Privacy</label>
-            <select name="isPrivate">
+            <select name="isPrivate" id="create-club-privacy-select">
               <option value="0">Public — Anyone can join immediately</option>
               <option value="1">Private — Requires invite code or admin approval</option>
             </select>
+            <div id="create-club-privacy-hint" class="hidden" style="font-size:0.75rem;color:#ff8a95">18+ clubs must be Private.</div>
+          </div>
+          <div class="auth-legal-checks">
+            <label class="auth-check-label">
+              <input type="checkbox" name="isAdult" id="create-club-adult-cb" value="1">
+              <span><strong>18+ Mature Club (Private Only)</strong> — For adults 18+ only; automatically sets club to Private. Unchecked clubs stay <strong>13+ General Audiences</strong> with automatic word &amp; mature-book moderation enabled.</span>
+            </label>
+            <label class="auth-check-label hidden" id="create-club-confirm18-row">
+              <input type="checkbox" name="confirmAge18" value="1">
+              <span>I confirm that I am at least <strong>18 years old</strong>.</span>
+            </label>
           </div>
           <div class="field"><label>Discord Invite Link (optional)</label><input type="url" name="discordInviteUrl" placeholder="https://discord.gg/..."></div>
           <button type="submit" class="btn-gradient">Create Club</button>
         </form>
       `, (close) => {
         const nameInput = document.getElementById('create-club-name-input');
+        const adultCb = document.getElementById('create-club-adult-cb');
+        const createPrivSel = document.getElementById('create-club-privacy-select');
+        const createPrivHint = document.getElementById('create-club-privacy-hint');
+        const confirm18Row = document.getElementById('create-club-confirm18-row');
+        if (adultCb) {
+          adultCb.onchange = () => {
+            const isAdultChecked = adultCb.checked;
+            if (confirm18Row) {
+              confirm18Row.classList.toggle('hidden', !(isAdultChecked && !state.user?.adultConfirmedAt));
+            }
+            if (createPrivSel) {
+              const pubOpt = createPrivSel.querySelector('option[value="0"]');
+              if (pubOpt) pubOpt.disabled = isAdultChecked;
+              if (isAdultChecked) createPrivSel.value = '1';
+            }
+            if (createPrivHint) createPrivHint.classList.toggle('hidden', !isAdultChecked);
+          };
+        }
         bindIconPicker('create-club-icon', () => nameInput.value || 'Book Club');
         nameInput.addEventListener('input', () => {
           const hidden = document.getElementById('create-club-icon-hidden');
@@ -4669,17 +4786,28 @@
         });
         document.getElementById('create-club-form').onsubmit = async (e) => {
           e.preventDefault();
-          try {
-            const res = await api('club_create', {
-              method: 'POST',
-              body: new FormData(e.target),
-              isFormData: true,
-            });
-            applyBootstrap(res);
-            close();
-            toast(`Created ${state.activeClub.clubName}!`);
-            navigate('#/club');
-          } catch (err) { toast(err.message, true); }
+          const fd = new FormData(e.target);
+          const submitCreate = async (confirmAge18 = false) => {
+            if (confirmAge18) fd.set('confirmAge18', '1');
+            try {
+              const res = await api('club_create', {
+                method: 'POST',
+                body: fd,
+                isFormData: true,
+              });
+              applyBootstrap(res);
+              close();
+              toast(`Created ${state.activeClub.clubName}!`);
+              navigate('#/club');
+            } catch (err) {
+              if (err.data && err.data.requiresAdultConfirm) {
+                openAdultConfirmModal(err.data.clubName || fd.get('clubName'), () => submitCreate(true));
+                return;
+              }
+              toast(err.message, true);
+            }
+          };
+          submitCreate(false);
         };
       });
     };
@@ -4693,13 +4821,23 @@
       `, (close) => {
         document.getElementById('join-code-form').onsubmit = async (e) => {
           e.preventDefault();
-          try {
-            const res = await api('club_join_code', { method: 'POST', body: { inviteCode: new FormData(e.target).get('inviteCode') } });
-            applyBootstrap(res);
-            close();
-            toast(`Joined ${state.activeClub.clubName}!`);
-            navigate('#/stream');
-          } catch (err) { toast(err.message, true); }
+          const code = new FormData(e.target).get('inviteCode');
+          const submitCode = async (confirmAge18 = false) => {
+            try {
+              const res = await api('club_join_code', { method: 'POST', body: { inviteCode: code, confirmAge18 } });
+              applyBootstrap(res);
+              close();
+              toast(`Joined ${state.activeClub.clubName}!`);
+              navigate('#/stream');
+            } catch (err) {
+              if (err.data && err.data.requiresAdultConfirm) {
+                openAdultConfirmModal(err.data.clubName, () => submitCode(true));
+                return;
+              }
+              toast(err.message, true);
+            }
+          };
+          submitCode(false);
         };
       });
     };
@@ -4714,34 +4852,64 @@
     });
 
     $app.querySelectorAll('.join-public-btn').forEach((btn) => {
-      btn.onclick = async () => {
-        try {
-          const res = await api('club_join_public', { method: 'POST', body: { clubId: Number(btn.dataset.id) } });
-          applyBootstrap(res);
-          toast(`Joined ${state.activeClub.clubName}!`);
-          navigate('#/stream');
-        } catch (err) { toast(err.message, true); }
+      btn.onclick = () => {
+        const cid = Number(btn.dataset.id);
+        const doJoin = async (confirmAge18 = false) => {
+          try {
+            const res = await api('club_join_public', { method: 'POST', body: { clubId: cid, confirmAge18 } });
+            applyBootstrap(res);
+            toast(`Joined ${state.activeClub.clubName}!`);
+            navigate('#/stream');
+          } catch (err) {
+            if (err.data && err.data.requiresAdultConfirm) {
+              openAdultConfirmModal(err.data.clubName, () => doJoin(true));
+              return;
+            }
+            toast(err.message, true);
+          }
+        };
+        doJoin(false);
       };
     });
 
     $app.querySelectorAll('.join-discord-gate-btn').forEach((btn) => {
-      btn.onclick = async () => {
-        try {
-          const res = await api('club_join_discord_gate', { method: 'POST', body: { clubId: Number(btn.dataset.id) } });
-          applyBootstrap(res);
-          toast('Verified via Discord & joined club!');
-          navigate('#/stream');
-        } catch (err) { toast(err.message, true); }
+      btn.onclick = () => {
+        const cid = Number(btn.dataset.id);
+        const doJoin = async (confirmAge18 = false) => {
+          try {
+            const res = await api('club_join_discord_gate', { method: 'POST', body: { clubId: cid, confirmAge18 } });
+            applyBootstrap(res);
+            toast('Verified via Discord & joined club!');
+            navigate('#/stream');
+          } catch (err) {
+            if (err.data && err.data.requiresAdultConfirm) {
+              openAdultConfirmModal(err.data.clubName, () => doJoin(true));
+              return;
+            }
+            toast(err.message, true);
+          }
+        };
+        doJoin(false);
       };
     });
 
     $app.querySelectorAll('.request-join-btn').forEach((btn) => {
-      btn.onclick = async () => {
-        try {
-          await api('club_request_join', { method: 'POST', body: { clubId: Number(btn.dataset.id) } });
-          toast('Join request sent to club admin!');
-          renderClubsDirectoryView();
-        } catch (err) { toast(err.message, true); }
+      btn.onclick = () => {
+        const cid = Number(btn.dataset.id);
+        const doReq = async (confirmAge18 = false) => {
+          try {
+            await api('club_request_join', { method: 'POST', body: { clubId: cid, confirmAge18 } });
+            toast('Join request sent to club admin!');
+            renderClubsDirectoryView();
+          } catch (err) {
+            if (err.data && err.data.requiresAdultConfirm) {
+              openAdultConfirmModal(err.data.clubName, () => doReq(true));
+              return;
+            }
+            toast(err.message, true);
+          }
+        };
+        doReq(false);
       };
     });
   }

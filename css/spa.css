@@ -3656,3 +3656,30 @@ body:not(.show-kofi-widget) .floating-chat-kofi-popup-iframe-mobi,
 body:not(.show-kofi-widget) [id^="kofi-widget-overlay-"] {
   display: none !important;
 }
+
+/* 18+ Club Badge & Auto-Moderation Notice */
+.badge--adult {
+  background: rgba(255, 77, 94, 0.18);
+  color: #ff7a86;
+  border: 1px solid rgba(255, 77, 94, 0.35);
+}
+
+.badge--automod {
+  background: rgba(30, 173, 240, 0.14);
+  color: #7cd8ff;
+  border: 1px solid rgba(30, 173, 240, 0.3);
+}
+
+.automod-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-sm);
+  background: rgba(30, 173, 240, 0.08);
+  border: 1px solid rgba(30, 173, 240, 0.25);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text-muted);
+}

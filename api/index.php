@@ -10,6 +10,7 @@ if (session_status() === PHP_SESSION_NONE) {
 require_once __DIR__ . '/../includes/dbh.inc.php';
 require_once __DIR__ . '/../includes/club-context.inc.php';
 require_once __DIR__ . '/../includes/discord.inc.php';
+require_once __DIR__ . '/../includes/automod.inc.php';
 
 function jsonResponse(array $payload, int $status = 200): void {
     http_response_code($status);
@@ -503,7 +504,7 @@ function fetchCurrentUser(PDO $conn): ?array {
     $stmt = $conn->prepare("
         SELECT idUsers, uidUsers, firstName, lastName, pronouns, displayPreference, onboardingComplete,
                emailUsers, altEmail, profilepic, about, program, website, goodreads,
-               discordUserId, discordUsername, discordAvatar, ageConfirmedAt, termsAcceptedAt, admin, active, notiEmail
+               discordUserId, discordUsername, discordAvatar, ageConfirmedAt, termsAcceptedAt, adultConfirmedAt, admin, active, notiEmail
         FROM users
         WHERE idUsers = ?
     ");
@@ -534,6 +535,40 @@ function requireActiveClub(PDO $conn, array $user): array {
         jsonResponse(['ok' => false, 'error' => 'Please join or create a book club first.'], 400);
     }
     return $club;
+}
+
+function requireAdultClubAccess(PDO $conn, array $user, array $club, array $body = []): void {
+    if (!isClubAdult($club)) {
+        return;
+    }
+    if (!empty($user['adultConfirmedAt'])) {
+        return;
+    }
+    if (!empty($body['confirmAge18'])) {
+        $conn->prepare("UPDATE users SET adultConfirmedAt = COALESCE(adultConfirmedAt, NOW()) WHERE idUsers = ?")
+            ->execute([$user['idUsers']]);
+        return;
+    }
+    jsonResponse([
+        'ok' => false,
+        'requiresAdultConfirm' => true,
+        'clubName' => $club['clubName'] ?? 'this club',
+        'error' => 'This is an 18+ mature club. Please confirm that you are at least 18 years old to join.',
+    ], 400);
+}
+
+function requireAutoModText(array $club, string $text, string $label = 'message'): void {
+    $res = checkClubAutoModText($club, $text, $label);
+    if (!$res['allowed']) {
+        jsonResponse(['ok' => false, 'autoModBlocked' => true, 'error' => $res['reason']], 400);
+    }
+}
+
+function requireAutoModBook(array $club, array $book): void {
+    $res = checkClubAutoModBook($club, $book);
+    if (!$res['allowed']) {
+        jsonResponse(['ok' => false, 'autoModBlocked' => true, 'error' => $res['reason']], 400);
+    }
 }
 
 function formatRemainingDuration(int $seconds): string {
@@ -1197,7 +1232,7 @@ try {
             $myBans = array_map('intval', $banStmt->fetchAll(PDO::FETCH_COLUMN));
 
             $all = $conn->query("
-                SELECT c.clubId, c.clubName, c.clubSlug, c.clubDescription, c.isPrivate, c.discordInviteUrl, c.discordServerId, c.discordConfig, c.clubIcon,
+                SELECT c.clubId, c.clubName, c.clubSlug, c.clubDescription, c.isPrivate, c.isAdult, c.discordInviteUrl, c.discordServerId, c.discordConfig, c.clubIcon,
                        (SELECT COUNT(*) FROM clubMembers cm WHERE cm.clubId = c.clubId) AS memberCount
                 FROM clubs c
                 ORDER BY c.clubName ASC
@@ -1216,6 +1251,7 @@ try {
                         && discordCheckUserInGuild((string) $c['discordServerId'], (string) $user['discordUserId']);
                     $c['clubId'] = $cid;
                     $c['isPrivate'] = (int) $c['isPrivate'];
+                    $c['isAdult'] = (int) ($c['isAdult'] ?? 0);
                     $c['memberCount'] = (int) $c['memberCount'];
                     $c['requestStatus'] = $myRequests[$cid] ?? null;
                     $c['isBanned'] = in_array($cid, $myBans, true);
@@ -1239,6 +1275,7 @@ try {
             $clubName = trim($body['clubName'] ?? '');
             $clubDescription = trim($body['clubDescription'] ?? '');
             $isPrivate = !empty($body['isPrivate']) ? 1 : 0;
+            $isAdult = !empty($body['isAdult']) ? 1 : 0;
             $discordInviteUrl = trim($body['discordInviteUrl'] ?? '');
             $discordServerId = trim($body['discordServerId'] ?? '');
             $uploadedIcon = handleImageUpload('clubIconFile');
@@ -1246,6 +1283,12 @@ try {
 
             if ($clubName === '' || strlen($clubName) > 100) {
                 jsonResponse(['ok' => false, 'error' => 'Club name is required (max 100 characters).'], 400);
+            }
+            if ($isAdult === 1) {
+                $isPrivate = 1; // 18+ clubs must always be private
+                requireAdultClubAccess($conn, $user, ['isAdult' => 1, 'clubName' => $clubName], $body);
+            } else {
+                requireAutoModText(['isAdult' => 0], $clubName . ' ' . $clubDescription, 'club name or description');
             }
 
             $chk = $conn->prepare("SELECT clubId FROM clubs WHERE LOWER(clubName) = LOWER(?)");
@@ -1273,10 +1316,10 @@ try {
             }
 
             $ins = $conn->prepare("
-                INSERT INTO clubs (clubName, clubSlug, clubDescription, isPrivate, inviteCode, discordInviteUrl, discordServerId, clubIcon, createdBy)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO clubs (clubName, clubSlug, clubDescription, isPrivate, isAdult, inviteCode, discordInviteUrl, discordServerId, clubIcon, createdBy)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ");
-            $ins->execute([$clubName, $slug, $clubDescription, $isPrivate, $inviteCode, $discordInviteUrl, $discordServerId, $clubIcon, $user['idUsers']]);
+            $ins->execute([$clubName, $slug, $clubDescription, $isPrivate, $isAdult, $inviteCode, $discordInviteUrl, $discordServerId, $clubIcon, $user['idUsers']]);
             $newId = (int) $conn->lastInsertId();
 
             $conn->prepare("INSERT INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'admin')")
@@ -1314,9 +1357,10 @@ try {
             if (isUserBannedFromClub($conn, $clubId, $user['idUsers'])) {
                 jsonResponse(['ok' => false, 'error' => 'You are banned from this club.'], 403);
             }
-            if ((int) $club['isPrivate'] === 1) {
-                jsonResponse(['ok' => false, 'error' => 'This club is private. Use an invite code or request to join.'], 403);
+            if ((int) $club['isPrivate'] === 1 || isClubAdult($club)) {
+                jsonResponse(['ok' => false, 'error' => 'This club is private (18+ clubs cannot be public). Use an invite code or request to join.'], 403);
             }
+            requireAdultClubAccess($conn, $user, $club, $body);
             $insMem = $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')");
             $insMem->execute([$clubId, $user['idUsers']]);
             $_SESSION['activeClubId'] = $clubId;
@@ -1360,6 +1404,7 @@ try {
             if (isUserBannedFromClub($conn, $clubId, $user['idUsers'])) {
                 jsonResponse(['ok' => false, 'error' => 'You are banned from this club.'], 403);
             }
+            requireAdultClubAccess($conn, $user, $club, $body);
             $insMem = $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')");
             $insMem->execute([$clubId, $user['idUsers']]);
             $conn->prepare("DELETE FROM clubJoinRequests WHERE clubId = ? AND userId = ?")
@@ -1413,6 +1458,7 @@ try {
             if (!discordCheckUserInGuild($guildId, (string) $user['discordUserId'])) {
                 jsonResponse(['ok' => false, 'error' => 'Could not verify your membership in this club\'s Discord server. Re-link Discord if you just joined the server.'], 403);
             }
+            requireAdultClubAccess($conn, $user, $club, $body);
 
             $insMem = $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')");
             $insMem->execute([$clubId, $user['idUsers']]);
@@ -1448,14 +1494,16 @@ try {
             $body = getJsonBody();
             $clubId = (int) ($body['clubId'] ?? 0);
 
-            $stmt = $conn->prepare("SELECT clubId FROM clubs WHERE clubId = ?");
+            $stmt = $conn->prepare("SELECT * FROM clubs WHERE clubId = ?");
             $stmt->execute([$clubId]);
-            if (!$stmt->fetch()) {
+            $reqClub = $stmt->fetch(PDO::FETCH_ASSOC);
+            if (!$reqClub) {
                 jsonResponse(['ok' => false, 'error' => 'Club not found.'], 404);
             }
             if (isUserBannedFromClub($conn, $clubId, $user['idUsers'])) {
                 jsonResponse(['ok' => false, 'error' => 'You are banned from this club.'], 403);
             }
+            requireAdultClubAccess($conn, $user, $reqClub, $body);
             $conn->prepare("
                 INSERT INTO clubJoinRequests (clubId, userId, status)
                 VALUES (?, ?, 'pending')
@@ -1705,7 +1753,7 @@ try {
             $discordConfig = parseClubDiscordConfig($club);
             unset($clubData['discordSettings'], $clubData['discordConfig']);
             if (!$isAdmin) {
-                unset($clubData['inviteCode'], $clubData['discordWebhookUrl']);
+                unset($clubData['inviteCode'], $clubData['discordWebhookUrl'], $clubData['autoModWords']);
                 $discordConfig = null;
             }
 
@@ -2106,6 +2154,17 @@ try {
 
             $desc = trim($body['clubDescription'] ?? $club['clubDescription']);
             $isPrivate = isset($body['isPrivate']) ? ((int) $body['isPrivate'] ? 1 : 0) : (int) $club['isPrivate'];
+            $isAdult = isset($body['isAdult']) ? ((int) $body['isAdult'] ? 1 : 0) : (int) ($club['isAdult'] ?? 0);
+            $autoModWords = isset($body['autoModWords']) ? substr(trim((string) $body['autoModWords']), 0, 1000) : (string) ($club['autoModWords'] ?? '');
+            if ($isAdult === 1) {
+                if (isset($body['isPrivate']) && $isPrivate === 0) {
+                    jsonResponse(['ok' => false, 'error' => '18+ clubs cannot be public — they must be set to Private.'], 400);
+                }
+                $isPrivate = 1;
+                if (empty($club['isAdult'])) {
+                    requireAdultClubAccess($conn, $user, ['isAdult' => 1, 'clubName' => $club['clubName']], $body);
+                }
+            }
             $discordInvite = normalizeHttpUrl((string) ($body['discordInviteUrl'] ?? ''));
             $discordServerId = preg_replace('/[^0-9]/', '', trim((string) ($body['discordServerId'] ?? '')));
             $discordWebhook = trim((string) ($body['discordWebhookUrl'] ?? ''));
@@ -2160,9 +2219,9 @@ try {
 
             $conn->prepare("
                 UPDATE clubs
-                SET clubDescription = ?, isPrivate = ?, discordInviteUrl = ?, discordServerId = ?, discordWebhookUrl = ?, discordSettings = ?, discordConfig = ?, clubIcon = ?
+                SET clubDescription = ?, isPrivate = ?, isAdult = ?, autoModWords = ?, discordInviteUrl = ?, discordServerId = ?, discordWebhookUrl = ?, discordSettings = ?, discordConfig = ?, clubIcon = ?
                 WHERE clubId = ?
-            ")->execute([$desc, $isPrivate, $discordInvite, $discordServerId, $discordWebhook, json_encode($discordSettings), json_encode($discordConfig), $clubIcon, $clubId]);
+            ")->execute([$desc, $isPrivate, $isAdult, $autoModWords, $discordInvite, $discordServerId, $discordWebhook, json_encode($discordSettings), json_encode($discordConfig), $clubIcon, $clubId]);
 
             jsonResponse(buildBootstrap($conn));
         }
@@ -2516,6 +2575,7 @@ try {
             $mins = max(5, min(120, (int) ($body['durationMinutes'] ?? 25)));
             $title = trim((string) ($body['title'] ?? ''));
             if ($title === '') $title = "{$mins}-Minute Reading Sprint";
+            requireAutoModText($club, $title, 'reading sprint title');
 
             $curBookId = $conn->query("SELECT bookId FROM books WHERE clubId = $clubId AND readingStatus = 1 ORDER BY bookId DESC LIMIT 1")->fetchColumn();
             $endsAt = date('Y-m-d H:i:s', time() + ($mins * 60));
@@ -2841,6 +2901,7 @@ try {
             if ($text === '') {
                 jsonResponse(['ok' => false, 'error' => 'Please write a message to post.'], 400);
             }
+            requireAutoModText($club, $text, 'stream post');
 
             $ins = $conn->prepare("
                 INSERT INTO posts (clubId, uidUsers, postType, postMeta, postText, postImg, yTVideo, likeNumPost)
@@ -2868,6 +2929,11 @@ try {
             $text = trim($body['postText'] ?? '');
             if ($text === '') {
                 jsonResponse(['ok' => false, 'error' => 'Post text cannot be empty.'], 400);
+            }
+            $epStmt = $conn->prepare("SELECT c.* FROM posts p INNER JOIN clubs c ON c.clubId = p.clubId WHERE p.postId = ? LIMIT 1");
+            $epStmt->execute([$postId]);
+            if ($epClub = $epStmt->fetch(PDO::FETCH_ASSOC)) {
+                requireAutoModText($epClub, $text, 'stream post');
             }
             $upd = $conn->prepare("UPDATE posts SET postText = ? WHERE postId = ? AND uidUsers = ? AND postType = 'user'");
             $upd->execute([$text, $postId, $user['uidUsers']]);
@@ -2906,6 +2972,11 @@ try {
             $pClubId = (int) $pcStmt->fetchColumn();
             if ($pClubId > 0) {
                 requireNotTimedOut($conn, $pClubId, $user['idUsers']);
+                $pcClubStmt = $conn->prepare("SELECT * FROM clubs WHERE clubId = ? LIMIT 1");
+                $pcClubStmt->execute([$pClubId]);
+                if ($pcClub = $pcClubStmt->fetch(PDO::FETCH_ASSOC)) {
+                    requireAutoModText($pcClub, $commentText, 'comment');
+                }
             }
 
             $chk = $conn->prepare("SELECT likeId FROM postsLikes WHERE postId = ? AND userId = ?");
@@ -2950,6 +3021,11 @@ try {
             $pClubId = (int) $pcStmt->fetchColumn();
             if ($pClubId > 0) {
                 requireNotTimedOut($conn, $pClubId, $user['idUsers']);
+                $pcClubStmt = $conn->prepare("SELECT * FROM clubs WHERE clubId = ? LIMIT 1");
+                $pcClubStmt->execute([$pClubId]);
+                if ($pcClub = $pcClubStmt->fetch(PDO::FETCH_ASSOC)) {
+                    requireAutoModText($pcClub, $commentText, 'comment');
+                }
             }
             $conn->prepare("INSERT INTO postComments (postId, uidUsers, commentText) VALUES (?, ?, ?)")
                 ->execute([$postId, $user['uidUsers'], $commentText]);
@@ -3178,16 +3254,18 @@ try {
         }
 
         case 'book_search': {
-            requireAuth($conn);
+            $user = requireAuth($conn);
+            $activeClub = getActiveClub($conn, $user['idUsers']);
+            $filterMature = $activeClub ? !isClubAdult($activeClub) : true;
             $q = trim($_GET['q'] ?? '');
             if (strlen($q) < 2) {
-                jsonResponse(['ok' => true, 'results' => []]);
+                jsonResponse(['ok' => true, 'results' => [], 'maturityFiltered' => $filterMature]);
             }
 
             $results = [];
 
             // Primary: Open Library Search API (free, reliable, high-res cover art)
-            $olUrl = 'https://openlibrary.org/search.json?q=' . urlencode($q) . '&limit=8&fields=title,author_name,first_publish_year,cover_i,key,first_sentence';
+            $olUrl = 'https://openlibrary.org/search.json?q=' . urlencode($q) . '&limit=12&fields=title,author_name,first_publish_year,cover_i,key,first_sentence,subject';
             $olData = fetchExternalJson($olUrl);
             if ($olData && !empty($olData['docs']) && is_array($olData['docs'])) {
                 foreach ($olData['docs'] as $doc) {
@@ -3207,7 +3285,8 @@ try {
                     if (!empty($doc['first_sentence'])) {
                         $desc = is_array($doc['first_sentence']) ? (string) ($doc['first_sentence'][0] ?? '') : (string) $doc['first_sentence'];
                     }
-                    $results[] = [
+                    $subjects = isset($doc['subject']) && is_array($doc['subject']) ? array_slice($doc['subject'], 0, 20) : [];
+                    $cand = [
                         'title' => $title,
                         'author' => $authors,
                         'year' => (string) ($doc['first_publish_year'] ?? ''),
@@ -3215,13 +3294,20 @@ try {
                         'description' => $desc,
                         'infoLink' => $infoLink,
                         'workKey' => $workKey,
+                        'subjects' => $subjects,
                     ];
+                    if ($filterMature && isBookSearchResultMature($cand)) {
+                        continue;
+                    }
+                    unset($cand['subjects']);
+                    $results[] = $cand;
+                    if (count($results) >= 8) break;
                 }
             }
 
             // Fallback: Google Books API
             if (empty($results)) {
-                $gbUrl = 'https://www.googleapis.com/books/v1/volumes?q=' . urlencode($q) . '&maxResults=8&printType=books';
+                $gbUrl = 'https://www.googleapis.com/books/v1/volumes?q=' . urlencode($q) . '&maxResults=12&printType=books';
                 $gbData = fetchExternalJson($gbUrl);
                 if ($gbData && !empty($gbData['items']) && is_array($gbData['items'])) {
                     foreach ($gbData['items'] as $item) {
@@ -3244,7 +3330,7 @@ try {
                         if (strlen($desc) > 600) {
                             $desc = substr($desc, 0, 597) . '...';
                         }
-                        $results[] = [
+                        $cand = [
                             'title' => $title,
                             'author' => $authors,
                             'year' => $year,
@@ -3252,12 +3338,20 @@ try {
                             'description' => $desc,
                             'infoLink' => $info['infoLink'] ?? ($info['canonicalVolumeLink'] ?? ''),
                             'workKey' => '',
+                            'isMature' => strtoupper((string) ($info['maturityRating'] ?? '')) === 'MATURE',
+                            'subjects' => isset($info['categories']) && is_array($info['categories']) ? $info['categories'] : [],
                         ];
+                        if ($filterMature && isBookSearchResultMature($cand)) {
+                            continue;
+                        }
+                        unset($cand['isMature'], $cand['subjects']);
+                        $results[] = $cand;
+                        if (count($results) >= 8) break;
                     }
                 }
             }
 
-            jsonResponse(['ok' => true, 'results' => $results]);
+            jsonResponse(['ok' => true, 'results' => $results, 'maturityFiltered' => $filterMature]);
         }
 
         case 'book_work_summary': {
@@ -3279,12 +3373,16 @@ try {
         }
 
         case 'book_fetch_link': {
-            requireAuth($conn);
+            $user = requireAuth($conn);
+            $activeClub = getActiveClub($conn, $user['idUsers']);
             $body = getJsonBody();
             $rawUrl = trim((string) ($body['url'] ?? ''));
             $normalizedUrl = normalizeHttpUrl($rawUrl);
             if ($normalizedUrl === '') {
                 jsonResponse(['ok' => false, 'error' => 'Please enter a valid web link (starting with https://).'], 400);
+            }
+            if ($activeClub && !isClubAdult($activeClub) && isBlockedAdultDomain($normalizedUrl)) {
+                jsonResponse(['ok' => false, 'autoModBlocked' => true, 'error' => 'Auto-Moderation blocked this link: adult-only websites are not allowed in a non-18+ club.'], 400);
             }
 
             $platformInfo = detectOnlineWorkPlatform($normalizedUrl);
@@ -3313,6 +3411,17 @@ try {
             }
 
             $meta = extractOnlineWorkMetadata($html, $normalizedUrl, $platformInfo);
+            $maturity = detectOnlineWorkMaturity($html, $normalizedUrl, $platformInfo['platform']);
+            if ($activeClub && !isClubAdult($activeClub)) {
+                requireAutoModBook($activeClub, [
+                    'title'          => $meta['title'],
+                    'author'         => $meta['author'],
+                    'description'    => $meta['description'],
+                    'url'            => $normalizedUrl,
+                    'isMature'       => $maturity['isMature'],
+                    'maturityReason' => $maturity['reason'],
+                ]);
+            }
             $gotAny = ($meta['title'] !== '' || $meta['author'] !== '' || $meta['description'] !== '' || $meta['coverUrl'] !== '');
 
             jsonResponse([
@@ -3347,6 +3456,12 @@ try {
             if ($title === '' || $author === '') {
                 jsonResponse(['ok' => false, 'error' => 'Title and author/creator are required.'], 400);
             }
+            requireAutoModBook($club, [
+                'bookTitle'       => $title,
+                'bookAuthor'      => $author,
+                'bookDescription' => $description,
+                'whereToBuy'      => $whereToBuy,
+            ]);
 
             $validRemoteCover = null;
             if ($remoteCover !== '' && filter_var($remoteCover, FILTER_VALIDATE_URL)) {
@@ -3797,6 +3912,13 @@ try {
             }
             $rating = max(1, min(5, (int) ($body['rating'] ?? 0)));
             $reviewText = trim((string) ($body['reviewText'] ?? ''));
+            if ($reviewText !== '' && $bClubId > 0) {
+                $rcStmt = $conn->prepare("SELECT * FROM clubs WHERE clubId = ? LIMIT 1");
+                $rcStmt->execute([$bClubId]);
+                if ($rcClub = $rcStmt->fetch(PDO::FETCH_ASSOC)) {
+                    requireAutoModText($rcClub, $reviewText, 'book review');
+                }
+            }
             $isSpoiler = !empty($body['isSpoiler']);
             $shareToDiscord = !array_key_exists('shareToDiscord', $body) || !empty($body['shareToDiscord']);
 
@@ -3926,6 +4048,13 @@ try {
             $spoiler = !empty($body['spoiler']) ? 1 : 0;
             if ($text === '') {
                 jsonResponse(['ok' => false, 'error' => 'Comment cannot be empty.'], 400);
+            }
+            if ($bClubId > 0) {
+                $bcClubStmt = $conn->prepare("SELECT * FROM clubs WHERE clubId = ? LIMIT 1");
+                $bcClubStmt->execute([$bClubId]);
+                if ($bcClub = $bcClubStmt->fetch(PDO::FETCH_ASSOC)) {
+                    requireAutoModText($bcClub, $text, 'book comment');
+                }
             }
             $conn->prepare("INSERT INTO booksComments (bookId, uidUsers, profilepic, commentText, spoiler) VALUES (?, ?, ?, ?, ?)")
                 ->execute([$bookId, $user['uidUsers'], $user['profilepic'], $text, $spoiler]);
@@ -4093,6 +4222,7 @@ try {
             if ($title === '') {
                 jsonResponse(['ok' => false, 'error' => 'Event title is required.'], 400);
             }
+            requireAutoModText($club, $title . ' ' . $location . ' ' . $description, 'calendar event');
             $startTs = strtotime($startsAtRaw);
             if ($startTs === false) {
                 jsonResponse(['ok' => false, 'error' => 'Please choose a valid start date and time.'], 400);
@@ -4301,6 +4431,7 @@ try {
             if ($title === '' || $content === '') {
                 jsonResponse(['ok' => false, 'error' => 'Title and discussion body are required.'], 400);
             }
+            requireAutoModText($club, $title . ' ' . $flair . ' ' . $content, 'discussion post');
             $ins = $conn->prepare("
                 INSERT INTO discussionThreads (clubId, userId, uidUsers, title, flair, body)
                 VALUES (?, ?, ?, ?, ?, ?)
@@ -4400,6 +4531,7 @@ try {
             if ($content === '') {
                 jsonResponse(['ok' => false, 'error' => 'Reply cannot be empty.'], 400);
             }
+            requireAutoModText($club, $content, 'discussion reply');
 
             $chk = $conn->prepare("SELECT threadId, uidUsers, title FROM discussionThreads WHERE threadId = ? AND clubId = ?");
             $chk->execute([$threadId, (int) $club['clubId']]);

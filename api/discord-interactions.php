@@ -17,6 +17,7 @@ header('Content-Type: application/json; charset=utf-8');
 
 require_once __DIR__ . '/../includes/dbh.inc.php';
 require_once __DIR__ . '/../includes/discord.inc.php';
+require_once __DIR__ . '/../includes/automod.inc.php';
 
 function interactionJson(array $payload, int $status = 200): void {
     http_response_code($status);
@@ -310,6 +311,15 @@ if ($type === 2) {
             if ($title === '' || $author === '') {
                 ephemeralMessage('Please provide both a `title` and an `author`.');
             }
+            $bookMod = checkClubAutoModBook($club, [
+                'bookTitle'       => $title,
+                'bookAuthor'      => $author,
+                'bookDescription' => $summary,
+                'whereToBuy'      => $link,
+            ]);
+            if (!$bookMod['allowed']) {
+                ephemeralMessage('🛡️ ' . $bookMod['reason']);
+            }
 
             $workType = 'book';
             $cleanLink = '';
@@ -390,6 +400,10 @@ if ($type === 2) {
             $mins = max(5, min(120, (int) ($opts['minutes'] ?? 25)));
             $title = trim((string) ($opts['title'] ?? ''));
             if ($title === '') $title = "{$mins}-Minute Reading Sprint";
+            $spMod = checkClubAutoModText($club, $title, 'sprint title');
+            if (!$spMod['allowed']) {
+                ephemeralMessage('🛡️ ' . $spMod['reason']);
+            }
 
             $curBookId = $conn->query("SELECT bookId FROM books WHERE clubId = $clubId AND readingStatus = 1 ORDER BY bookId DESC LIMIT 1")->fetchColumn();
             $endsAt = date('Y-m-d H:i:s', time() + ($mins * 60));
@@ -436,6 +450,13 @@ if ($type === 2) {
             $review = trim((string) ($opts['review'] ?? ''));
             $isSpoiler = !empty($opts['spoiler']);
             $status = $finished ? 'finished' : 'reading';
+
+            if ($review !== '') {
+                $revMod = checkClubAutoModText($club, $review, 'book review');
+                if (!$revMod['allowed']) {
+                    ephemeralMessage('🛡️ ' . $revMod['reason']);
+                }
+            }
 
             $conn->prepare("
                 INSERT INTO userBookProgress (clubId, bookId, userId, currentChapter, currentPage, status)
