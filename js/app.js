@@ -756,15 +756,15 @@
     // Automated post header badge config
     const tagMap = {
       member_joined: { icon: 'person_add', label: 'New Member Joined', tone: '' },
-      book_started:  { icon: 'menu_book', label: 'New Book Chosen', tone: '' },
-      vote_started:  {
+      book_started: { icon: 'menu_book', label: 'New Book Chosen', tone: '' },
+      vote_started: {
         icon: 'how_to_vote',
         label: p.livePoll && p.livePoll.status === 'closed' ? 'Book Vote Closed' : 'Book Vote Open',
         tone: p.livePoll && p.livePoll.status === 'closed' ? 'auto-post-tag--cyan' : '',
       },
-      vote_ended:    { icon: 'emoji_events', label: 'Vote Winner', tone: '' },
+      vote_ended: { icon: 'emoji_events', label: 'Vote Winner', tone: '' },
       event_created: { icon: 'event', label: 'New Event Scheduled', tone: 'auto-post-tag--cyan' },
-      goal_updated:  { icon: 'flag', label: 'Reading Goal Updated', tone: 'auto-post-tag--cyan' },
+      goal_updated: { icon: 'flag', label: 'Reading Goal Updated', tone: 'auto-post-tag--cyan' },
     };
     const tag = tagMap[type] || { icon: 'auto_awesome', label: 'Club Update', tone: 'auto-post-tag--cyan' };
 
@@ -844,15 +844,15 @@
                 </div>
               </div>
               ${isOpen
-                ? `<div class="poll-countdown"><span class="material-icons-round" style="font-size:16px">timer</span><span class="stream-poll-countdown" data-poll-id="${lp.pollId}" data-remaining="${lp.remainingSeconds}">${formatCountdown(lp.remainingSeconds)}</span></div>`
-                : `<span class="badge badge--public">Voting Closed</span>`}
+            ? `<div class="poll-countdown"><span class="material-icons-round" style="font-size:16px">timer</span><span class="stream-poll-countdown" data-poll-id="${lp.pollId}" data-remaining="${lp.remainingSeconds}">${formatCountdown(lp.remainingSeconds)}</span></div>`
+            : `<span class="badge badge--public">Voting Closed</span>`}
             </div>
             <div class="auto-poll-options">
               ${lp.options.map((o) => {
-                const pct = lp.totalVotes > 0 ? Math.round((o.voteCount / lp.totalVotes) * 100) : 0;
-                const isVoted = lp.myVoteBookId === o.bookId;
-                const isWinner = !isOpen && lp.winnerBookId === o.bookId;
-                return `
+              const pct = lp.totalVotes > 0 ? Math.round((o.voteCount / lp.totalVotes) * 100) : 0;
+              const isVoted = lp.myVoteBookId === o.bookId;
+              const isWinner = !isOpen && lp.winnerBookId === o.bookId;
+              return `
                   <div class="auto-poll-option ${isVoted ? 'voted' : ''} ${isWinner ? 'winner' : ''}">
                     <img src="${esc(o.coverArtURL || 'img/books.jpg')}" class="open-book-btn" data-id="${o.bookId}" alt="${esc(o.bookTitle)}">
                     <div class="poll-option__main">
@@ -870,7 +870,7 @@
                     ` : (isWinner ? `<span class="badge badge--active" style="flex-shrink:0">Winner</span>` : '')}
                   </div>
                 `;
-              }).join('')}
+            }).join('')}
             </div>
           </div>
         `;
@@ -1205,8 +1205,8 @@
       <div class="stream-grid">
         <div class="stream-col">
           ${data.posts.length === 0
-            ? `<div class="card empty-state">No activity yet across ${activeFilter ? 'this club' : 'your clubs'}. Post an update, start a vote, or schedule a meeting!</div>`
-            : data.posts.map((p) => renderStreamPostCard(p, { showClubPill: true })).join('')}
+        ? `<div class="card empty-state">No activity yet across ${activeFilter ? 'this club' : 'your clubs'}. Post an update, start a vote, or schedule a meeting!</div>`
+        : data.posts.map((p) => renderStreamPostCard(p, { showClubPill: true })).join('')}
         </div>
 
         <div class="stream-col">
@@ -1803,10 +1803,10 @@
 
       <div class="cal-filter-bar" style="margin-bottom:16px">
         ${[
-          ['hot', 'Hot'],
-          ['new', 'New'],
-          ['top', 'Top'],
-        ].map(([k, lbl]) => `<button class="cal-filter-chip disc-sort-chip ${sortMode === k ? 'active' : ''}" data-sort="${k}">${lbl}</button>`).join('')}
+        ['hot', 'Hot'],
+        ['new', 'New'],
+        ['top', 'Top'],
+      ].map(([k, lbl]) => `<button class="cal-filter-chip disc-sort-chip ${sortMode === k ? 'active' : ''}" data-sort="${k}">${lbl}</button>`).join('')}
       </div>
 
       ${data.threads.length === 0 ? `
@@ -2053,10 +2053,10 @@
           <h3 style="margin:0">${allReplies.length} ${allReplies.length === 1 ? 'Comment' : 'Comments'}</h3>
           <div class="cal-filter-bar" style="margin:0">
             ${[
-              ['best', 'Best'],
-              ['new', 'New'],
-              ['old', 'Old'],
-            ].map(([k, lbl]) => `<button class="cal-filter-chip cmt-sort-chip ${commentSort === k ? 'active' : ''}" data-sort="${k}">${lbl}</button>`).join('')}
+          ['best', 'Best'],
+          ['new', 'New'],
+          ['old', 'Old'],
+        ].map(([k, lbl]) => `<button class="cal-filter-chip cmt-sort-chip ${commentSort === k ? 'active' : ''}" data-sort="${k}">${lbl}</button>`).join('')}
           </div>
         </div>
 
@@ -2877,8 +2877,8 @@
       <div class="club-leave-footer">
         <span style="font-size:0.8rem;color:var(--text-muted)">
           ${isSoleAdmin
-            ? 'You are the only admin. Promote another member to Admin before leaving, or delete the club in Admin Settings.'
-            : `No longer want to participate in ${esc(c.clubName)}?`}
+        ? 'You are the only admin. Promote another member to Admin before leaving, or delete the club in Admin Settings.'
+        : `No longer want to participate in ${esc(c.clubName)}?`}
         </span>
         <button type="button" class="btn-leave-subtle" id="leave-club-btn" ${isSoleAdmin ? 'disabled title="Assign another admin before leaving, or delete the club in Admin Settings."' : ''}>
           <span class="material-icons-round" style="font-size:15px">exit_to_app</span>
