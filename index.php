@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="icons/sb-128.png?v=3">
   <link rel="apple-touch-icon" href="icons/sb-256.png?v=3">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-  <link rel="stylesheet" href="css/spa.css?v=28">
+  <link rel="stylesheet" href="css/spa.css?v=29">
 </head>
 <body>
   <div id="mobile-topbar" class="mobile-topbar hidden"></div>

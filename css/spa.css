@@ -1130,7 +1130,7 @@ button {
 
 .members-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
   gap: 14px;
 }
 
@@ -1814,14 +1814,21 @@ button {
 }
 
 .member-card--manage {
+  flex-direction: column;
+  align-items: stretch;
   justify-content: space-between;
-  flex-wrap: wrap;
+  gap: 12px;
 }
 
 .member-card__info {
   display: flex;
   align-items: center;
   gap: 12px;
+  min-width: 0;
+  width: 100%;
+}
+
+.member-card__info > div {
   min-width: 0;
   flex: 1;
 }
@@ -1831,10 +1838,12 @@ button {
   color: var(--text);
   border: 1px solid var(--border-strong);
   border-radius: 8px;
-  padding: 5px 8px;
-  font-size: 0.78rem;
+  padding: 6px 10px;
+  font-size: 0.8rem;
   font-weight: 600;
   cursor: pointer;
+  flex: 1;
+  min-width: 0;
 }
 
 .member-role-select:focus {
@@ -2895,8 +2904,11 @@ button {
 .member-card__actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
+  justify-content: flex-end;
+  gap: 8px;
+  width: 100%;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
 }
 
 .btn-mod-action {
