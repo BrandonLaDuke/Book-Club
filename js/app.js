@@ -59,6 +59,55 @@
     return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
   }
 
+  function renderTimeoutBannerHtml(timeout) {
+    if (!timeout) return '';
+    return `
+      <div class="timeout-banner" role="alert">
+        <span class="material-icons-round">hourglass_top</span>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:800;font-size:0.94rem;margin-bottom:2px">
+            Account Restricted &mdash; Time Out (${esc(timeout.remainingLabel)} remaining)
+          </div>
+          <div style="font-size:0.84rem;color:var(--text-muted)">
+            ${timeout.reason ? `<strong>Reason:</strong> ${esc(timeout.reason)} &bull; ` : ''}
+            You can continue browsing this club, but posting, commenting, voting, and creating events are paused until ${formatDateTime(timeout.timedOutUntil)}.
+          </div>
+        </div>
+      </div>
+    `;
+  }
+
+  const BOOK_PLACEHOLDER = 'img/book-placeholder.svg';
+
+  function bookCoverUrl(url) {
+    const v = String(url || '').trim();
+    if (!v || v === 'img/books.jpg') return BOOK_PLACEHOLDER;
+    return v;
+  }
+
+  function workTypeBadgeHtml(workType) {
+    const map = {
+      fanfic: 'Fanfic',
+      webtoon: 'Webtoon',
+      webnovel: 'Web Novel',
+      online: 'Online Work',
+    };
+    const label = map[workType];
+    return label ? `<span class="badge badge--work">${label}</span>` : '';
+  }
+
+  function readLinkLabel(url, workType) {
+    const u = String(url || '').toLowerCase();
+    if (u.includes('archiveofourown.org') || u.includes('ao3.org')) return 'Read on AO3';
+    if (u.includes('webtoons.com')) return 'Read on Webtoon';
+    if (u.includes('wattpad.com')) return 'Read on Wattpad';
+    if (u.includes('royalroad.com')) return 'Read on Royal Road';
+    if (u.includes('tapas.io')) return 'Read on Tapas';
+    if (u.includes('fanfiction.net')) return 'Read on FanFiction.net';
+    if (u.includes('scribblehub.com')) return 'Read on Scribble Hub';
+    return (workType && workType !== 'book') ? 'Read Online' : 'Get Book / Info';
+  }
+
   const MEETING_MODES = {
     zoom: { label: 'Zoom', icon: 'videocam', needsUrl: true, needsLocation: false, placeholder: 'https://zoom.us/j/...' },
     google_meet: { label: 'Google Meet', icon: 'video_call', needsUrl: true, needsLocation: false, placeholder: 'https://meet.google.com/...' },
@@ -471,61 +520,74 @@
     let tab = 'login';
     const render = () => {
       $app.innerHTML = `
-        <div class="auth-layout">
-          <div class="auth-hero">
-            <span class="badge badge--active" style="margin-bottom:14px">Book Club Community</span>
-            <h1>Read together, <span class="gradient-text">your way.</span></h1>
-            <p>Create your own public or private book club, track reading goals, share updates in the club stream, and spark conversations on the discussion board.</p>
-            <div class="auth-features">
-              <div class="auth-feature"><span class="material-icons-round">groups</span>Public &amp; Private Clubs</div>
-              <div class="auth-feature"><span class="material-icons-round">local_library</span>Shared Club Library</div>
-              <div class="auth-feature"><span class="material-icons-round">forum</span>Discussion Boards</div>
-              <div class="auth-feature"><span class="material-icons-round">hub</span>Optional Discord Integration</div>
-            </div>
-          </div>
+        <div class="auth-home">
+          <div class="auth-home__backdrop" aria-hidden="true"></div>
+          <div class="auth-home__container">
+            <div class="auth-hero">
+              <div class="auth-brand">
+                <img class="auth-brand__mascot" src="icons/sb-bookworm.png?v=3" alt="Spineless Bound Bookworm">
+                <h1 class="auth-brand__title">Spineless Bound</h1>
+              </div>
 
-          <div class="card card--gradient-border">
-            <div class="auth-tabs">
-              <button class="auth-tab ${tab === 'login' ? 'active' : ''}" id="tab-login">Sign In</button>
-              <button class="auth-tab ${tab === 'signup' ? 'active' : ''}" id="tab-signup">Create Account</button>
+              <h2>Read together, <span class="gradient-text">your way.</span></h2>
+              <p>A cozy home for fellow bookworms. Start a public or private book club, vote on your next read, schedule meetups, and chat chapter by chapter.</p>
+
+              <div class="auth-features">
+                <div class="auth-feature"><span class="material-icons-round">groups</span>Public &amp; Private Clubs</div>
+                <div class="auth-feature"><span class="material-icons-round">local_library</span>Shared Library &amp; Voting</div>
+                <div class="auth-feature"><span class="material-icons-round">forum</span>Threaded Discussions</div>
+                <div class="auth-feature"><span class="material-icons-round">calendar_month</span>Calendar, Meetings &amp; Discord</div>
+              </div>
             </div>
 
-            ${tab === 'login' ? `
-              <form id="login-form" class="form-stack">
-                <div class="field">
-                  <label>Username or Email</label>
-                  <input type="text" name="mailuid" placeholder="reader123 or you@example.com" required>
-                </div>
-                <div class="field">
-                  <label>Password</label>
-                  <input type="password" name="pwd" placeholder="••••••••" required>
-                </div>
-                <button type="submit" class="btn-gradient" style="width:100%">Sign In</button>
-              </form>
-            ` : `
-              <form id="signup-form" class="form-stack">
-                <div class="field">
-                  <label>Username</label>
-                  <input type="text" name="uid" placeholder="letters, numbers, underscores" required>
-                </div>
-                <div class="field">
-                  <label>Email</label>
-                  <input type="email" name="mail" placeholder="you@example.com" required>
-                </div>
-                <div class="field-row">
+            <div class="card auth-card">
+              <div class="auth-card__head">
+                <h3 class="auth-card__title">${tab === 'login' ? 'Welcome back' : 'Join Spineless Bound'}</h3>
+                <p class="auth-card__sub">${tab === 'login' ? 'Sign in to jump right back into your book clubs.' : 'Create your free account to start or join a club.'}</p>
+              </div>
+
+              <div class="auth-tabs">
+                <button class="auth-tab ${tab === 'login' ? 'active' : ''}" id="tab-login">Sign In</button>
+                <button class="auth-tab ${tab === 'signup' ? 'active' : ''}" id="tab-signup">Create Account</button>
+              </div>
+
+              ${tab === 'login' ? `
+                <form id="login-form" class="form-stack">
+                  <div class="field">
+                    <label>Username or Email</label>
+                    <input type="text" name="mailuid" placeholder="reader123 or you@example.com" required>
+                  </div>
                   <div class="field">
                     <label>Password</label>
-                    <input type="password" name="pwd" placeholder="Min 6 chars" required>
+                    <input type="password" name="pwd" placeholder="••••••••" required>
+                  </div>
+                  <button type="submit" class="btn-gradient" style="width:100%">Sign In</button>
+                </form>
+              ` : `
+                <form id="signup-form" class="form-stack">
+                  <div class="field">
+                    <label>Username</label>
+                    <input type="text" name="uid" placeholder="letters, numbers, underscores" required>
                   </div>
                   <div class="field">
-                    <label>Confirm Password</label>
-                    <input type="password" name="pwdRepeat" placeholder="Repeat password" required>
+                    <label>Email</label>
+                    <input type="email" name="mail" placeholder="you@example.com" required>
                   </div>
-                </div>
-                <button type="submit" class="btn-gradient" style="width:100%">Create Account</button>
-              </form>
-            `}
-            <div id="auth-feedback"></div>
+                  <div class="field-row">
+                    <div class="field">
+                      <label>Password</label>
+                      <input type="password" name="pwd" placeholder="Min 6 chars" required>
+                    </div>
+                    <div class="field">
+                      <label>Confirm Password</label>
+                      <input type="password" name="pwdRepeat" placeholder="Repeat password" required>
+                    </div>
+                  </div>
+                  <button type="submit" class="btn-gradient" style="width:100%">Create Account</button>
+                </form>
+              `}
+              <div id="auth-feedback"></div>
+            </div>
           </div>
         </div>
       `;
@@ -785,7 +847,7 @@
         </div>
       `;
     } else if (type === 'book_started') {
-      const cover = meta.coverUrl || p.postImg || 'img/books.jpg';
+      const cover = meta.coverUrl || p.postImg || 'img/book-placeholder.svg';
       const bookId = Number(meta.bookId || 0);
       dynamicBodyHtml = `
         <div class="auto-book-feature">
@@ -800,7 +862,7 @@
         </div>
       `;
     } else if (type === 'vote_ended') {
-      const cover = meta.coverUrl || p.postImg || 'img/books.jpg';
+      const cover = meta.coverUrl || p.postImg || 'img/book-placeholder.svg';
       const bookId = Number(meta.bookId || 0);
       const votes = Number(meta.voteCount || 0);
       dynamicBodyHtml = `
@@ -816,7 +878,7 @@
         </div>
       `;
     } else if (type === 'goal_updated') {
-      const cover = meta.coverUrl || p.postImg || 'img/books.jpg';
+      const cover = meta.coverUrl || p.postImg || 'img/book-placeholder.svg';
       const bookId = Number(meta.bookId || 0);
       dynamicBodyHtml = `
         <div class="auto-book-feature">
@@ -854,7 +916,7 @@
               const isWinner = !isOpen && lp.winnerBookId === o.bookId;
               return `
                   <div class="auto-poll-option ${isVoted ? 'voted' : ''} ${isWinner ? 'winner' : ''}">
-                    <img src="${esc(o.coverArtURL || 'img/books.jpg')}" class="open-book-btn" data-id="${o.bookId}" alt="${esc(o.bookTitle)}">
+                    <img src="${esc(o.coverArtURL || 'img/book-placeholder.svg')}" class="open-book-btn" data-id="${o.bookId}" alt="${esc(o.bookTitle)}">
                     <div class="poll-option__main">
                       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
                         <div style="font-weight:700;font-size:0.92rem;cursor:pointer" class="open-book-btn" data-id="${o.bookId}">${esc(o.bookTitle)}</div>
@@ -1076,6 +1138,8 @@
         ${club.discordInviteUrl ? `<a href="${esc(club.discordInviteUrl)}" target="_blank" rel="noopener" class="btn-discord"><span class="material-icons-round">headset_mic</span>Join Club Discord</a>` : ''}
       </div>
 
+      ${renderTimeoutBannerHtml(data.activeTimeout)}
+
       <div class="stream-grid">
         <div class="stream-col">
           <div class="card composer">
@@ -1095,7 +1159,7 @@
             <span class="badge badge--active" style="margin-bottom:10px">Currently Reading</span>
             ${cur ? `
               <div style="display:flex;gap:14px;align-items:center">
-                <img src="${esc(cur.coverArtURL || 'img/books.jpg')}" class="open-book-btn" data-id="${cur.bookId}" style="width:74px;height:110px;object-fit:cover;border-radius:8px;cursor:pointer" alt="">
+                <img src="${esc(cur.coverArtURL || 'img/book-placeholder.svg')}" class="open-book-btn" data-id="${cur.bookId}" style="width:74px;height:110px;object-fit:cover;border-radius:8px;cursor:pointer" alt="">
                 <div>
                   <h4 style="margin:0 0 4px;cursor:pointer" class="open-book-btn" data-id="${cur.bookId}">${esc(cur.bookTitle)}</h4>
                   <div style="font-size:0.84rem;color:var(--text-muted);margin-bottom:8px">by ${esc(cur.bookAuthor)}</div>
@@ -1112,7 +1176,7 @@
             <div class="card">
               <span class="badge badge--public" style="margin-bottom:10px">Up Next</span>
               <div style="display:flex;gap:12px;align-items:center">
-                <img src="${esc(next.coverArtURL || 'img/books.jpg')}" class="open-book-btn" data-id="${next.bookId}" style="width:56px;height:84px;object-fit:cover;border-radius:6px;cursor:pointer" alt="">
+                <img src="${esc(next.coverArtURL || 'img/book-placeholder.svg')}" class="open-book-btn" data-id="${next.bookId}" style="width:56px;height:84px;object-fit:cover;border-radius:6px;cursor:pointer" alt="">
                 <div>
                   <div style="font-weight:700;cursor:pointer" class="open-book-btn" data-id="${next.bookId}">${esc(next.bookTitle)}</div>
                   <div style="font-size:0.82rem;color:var(--text-muted)">by ${esc(next.bookAuthor)}</div>
@@ -1238,8 +1302,13 @@
     bindStreamPostActions($app, () => renderAllClubsFeedView(activeFilter));
   }
 
-  async function renderLibraryView() {
+  let currentLibraryTab = 'queue';
+
+  async function renderLibraryView(tabOverride = null) {
     if (!state.activeClub) return navigate('#/clubs');
+    if (tabOverride && ['queue', 'voting', 'finished'].includes(tabOverride)) {
+      currentLibraryTab = tabOverride;
+    }
     clearActiveTimers();
     $app.innerHTML = `<div class="empty-state">Loading library...</div>`;
     const data = await api('library_list');
@@ -1256,14 +1325,15 @@
       const inPoll = pollBookIds.has(Number(b.bookId));
       return `
         <div class="book-tile">
-          <img class="book-tile__cover open-book-btn" data-id="${b.bookId}" src="${esc(b.coverArtURL || 'img/books.jpg')}" alt="">
+          <img class="book-tile__cover open-book-btn" data-id="${b.bookId}" src="${esc(b.coverArtURL || 'img/book-placeholder.svg')}" alt="">
           <div class="book-tile__info">
+            ${b.workType && b.workType !== 'book' ? `<div style="margin-bottom:4px">${workTypeBadgeHtml(b.workType)}</div>` : ''}
             <div class="book-tile__title open-book-btn" data-id="${b.bookId}">${esc(b.bookTitle)}</div>
             <div class="book-tile__author">by ${esc(b.bookAuthor)}</div>
             <div style="font-size:0.76rem;color:var(--text-muted)">Suggested by ${esc(b.suggestedByName)}</div>
             ${b.avgRating > 0 ? `<div class="stars-row" style="font-size:0.85rem">★ ${b.avgRating}</div>` : ''}
             ${showSuggestionActions && inPoll ? `<span class="badge badge--active" style="align-self:flex-start;margin-top:6px">In Active Vote</span>` : ''}
-            ${showSuggestionActions && !inPoll && (b.isSuggester || data.isAdmin) ? `<button class="btn-danger remove-suggestion-btn" data-id="${b.bookId}" style="margin-top:8px;padding:5px 10px;font-size:0.76rem;align-self:flex-start">Remove</button>` : ''}
+            ${showSuggestionActions && (data.isAdmin || (!inPoll && b.isSuggester)) ? `<button class="btn-danger remove-suggestion-btn" data-id="${b.bookId}" data-in-poll="${inPoll ? '1' : '0'}" style="margin-top:8px;padding:5px 10px;font-size:0.76rem;align-self:flex-start">Remove</button>` : ''}
             ${showStart && data.isAdmin ? `<button class="btn-gradient start-book-btn" data-id="${b.bookId}" style="margin-top:8px;padding:6px 12px;font-size:0.8rem">Start Reading</button>` : ''}
           </div>
         </div>
@@ -1274,101 +1344,150 @@
       <div class="page-header">
         <div>
           <h2 class="page-title">${esc(state.activeClub.clubName)} Library</h2>
-          <p class="page-subtitle">Suggest books for voting, vote on the next read, and track your club's queue.</p>
+          <p class="page-subtitle">Suggest books, fan fiction, or webtoons for voting, and track your club's queue.</p>
         </div>
         <button class="btn-gradient" id="add-book-modal-btn"><span class="material-icons-round">add</span>Suggest a Book</button>
       </div>
 
+      ${renderTimeoutBannerHtml(data.activeTimeout)}
+
       ${cur ? `
         <div class="card card--gradient-border currently-reading-hero">
-          <img class="book-cover-lg open-book-btn" data-id="${cur.bookId}" src="${esc(cur.coverArtURL || 'img/books.jpg')}" alt="" style="cursor:pointer">
+          <img class="book-cover-lg open-book-btn" data-id="${cur.bookId}" src="${esc(cur.coverArtURL || 'img/book-placeholder.svg')}" alt="" style="cursor:pointer">
           <div style="flex:1">
-            <span class="badge badge--active" style="margin-bottom:8px">Currently Reading</span>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px">
+              <span class="badge badge--active">Currently Reading</span>
+              ${workTypeBadgeHtml(cur.workType)}
+            </div>
             <h3 style="margin:0 0 4px;font-size:1.45rem;cursor:pointer" class="open-book-btn" data-id="${cur.bookId}">${esc(cur.bookTitle)}</h3>
             <div style="color:var(--text-muted);margin-bottom:10px">by ${esc(cur.bookAuthor)} &bull; Suggested by ${esc(cur.suggestedByName)}</div>
             <div style="margin-bottom:12px"><strong>Current Goal:</strong> ${esc(goalText)}${cur.goalDueDate ? ` <span class="badge badge--public" style="margin-left:6px">Due ${esc(formatDate(cur.goalDueDate + ' 00:00:00'))}</span>` : ''}</div>
             <div style="display:flex;flex-wrap:wrap;gap:10px">
               <button class="btn-secondary" id="update-goal-btn" data-id="${cur.bookId}">Update Reading Goal</button>
               <button class="btn-gradient open-book-btn" data-id="${cur.bookId}">Ratings &amp; Comments</button>
+              ${cur.whereToBuy ? `<a href="${esc(cur.whereToBuy)}" target="_blank" rel="noopener" class="btn-secondary"><span class="material-icons-round" style="font-size:17px">open_in_new</span>${esc(readLinkLabel(cur.whereToBuy, cur.workType))}</a>` : ''}
             </div>
           </div>
         </div>
       ` : ''}
 
-      <!-- Reading Queue Section -->
-      <div class="section-head-row">
-        <h3>Reading Queue (${data.queue.length})</h3>
-        ${!activePoll ? `<button class="btn-gradient initiate-vote-btn" style="padding:7px 16px;font-size:0.85rem"><span class="material-icons-round" style="font-size:18px">how_to_vote</span>Initiate Vote for Next Book</button>` : `<span class="badge badge--active">Vote Currently Open</span>`}
+      <div class="library-tabs" role="tablist" aria-label="Library sections">
+        <button type="button" role="tab" class="library-tab ${currentLibraryTab === 'queue' ? 'active' : ''}" data-lib-tab="queue" aria-selected="${currentLibraryTab === 'queue'}">
+          <span class="material-icons-round" style="font-size:18px">queue_music</span>
+          <span>Reading Queue</span>
+          <span class="library-tab__count">${data.queue.length}</span>
+        </button>
+        <button type="button" role="tab" class="library-tab ${currentLibraryTab === 'voting' ? 'active' : ''}" data-lib-tab="voting" aria-selected="${currentLibraryTab === 'voting'}">
+          ${activePoll ? `<span class="library-tab__live-dot" title="Vote Open"></span>` : `<span class="material-icons-round" style="font-size:18px">how_to_vote</span>`}
+          <span>Voting &amp; Book Suggestions</span>
+          <span class="library-tab__count">${suggestions.length}</span>
+        </button>
+        <button type="button" role="tab" class="library-tab ${currentLibraryTab === 'finished' ? 'active' : ''}" data-lib-tab="finished" aria-selected="${currentLibraryTab === 'finished'}">
+          <span class="material-icons-round" style="font-size:18px">task_alt</span>
+          <span>Finished Books</span>
+          <span class="library-tab__count">${data.finished.length}</span>
+        </button>
       </div>
-      ${data.queue.length === 0 ? `<div class="card empty-state">No books in the queue yet. Suggest books below and start a vote to pick your next read!</div>` : `<div class="books-grid">${data.queue.map((b) => bookCard(b, { showStart: true })).join('')}</div>`}
 
-      <!-- Voting & Suggestions Section -->
-      <div class="section-head-row" style="margin-top:32px">
-        <h3>Voting &amp; Book Suggestions (${suggestions.length})</h3>
-        ${!activePoll && suggestions.length > 0 ? `<button class="btn-secondary initiate-vote-btn" style="padding:7px 14px;font-size:0.84rem"><span class="material-icons-round" style="font-size:17px">timer</span>Start Timed Vote</button>` : ''}
-      </div>
-
-      ${!activePoll && data.lastClosedPoll ? `
-        <div class="poll-winner-banner">
-          <span class="material-icons-round" style="color:var(--accent-green)">emoji_events</span>
-          <div><strong>Last Vote Winner:</strong> ${esc(data.lastClosedPoll.bookTitle)} by ${esc(data.lastClosedPoll.bookAuthor)} — added to the Reading Queue!</div>
+      <!-- Reading Queue Panel -->
+      <section id="lib-panel-queue" class="${currentLibraryTab === 'queue' ? '' : 'hidden'}">
+        <div class="section-head-row" style="margin-top:0">
+          <h3>Reading Queue (${data.queue.length})</h3>
+          ${!activePoll ? (data.isAdmin ? `<button class="btn-gradient initiate-vote-btn" style="padding:7px 16px;font-size:0.85rem"><span class="material-icons-round" style="font-size:18px">how_to_vote</span>Initiate Vote for Next Book</button>` : '') : `<button type="button" class="badge badge--active switch-to-voting-btn" style="cursor:pointer;border:none">Vote Currently Open &rarr;</button>`}
         </div>
-      ` : ''}
+        ${data.queue.length === 0 ? `<div class="card empty-state">No books in the queue yet. Suggest books in the <strong>Voting &amp; Book Suggestions</strong> tab and ${data.isAdmin ? 'start a vote to pick your next read!' : 'a moderator or admin can start a vote!'}</div>` : `<div class="books-grid">${data.queue.map((b) => bookCard(b, { showStart: true })).join('')}</div>`}
+      </section>
 
-      ${activePoll ? `
-        <div class="card card--gradient-border poll-card">
-          <div class="poll-card__top">
-            <div>
-              <span class="badge badge--active" style="margin-bottom:6px">Live Vote Open</span>
-              <h4 style="margin:0;font-size:1.2rem">${esc(activePoll.title)}</h4>
-              <div style="font-size:0.82rem;color:var(--text-muted);margin-top:2px">${activePoll.totalVotes} total ${activePoll.totalVotes === 1 ? 'vote' : 'votes'} &bull; Winner automatically joins the Reading Queue when time ends</div>
-            </div>
-            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-              <div class="poll-countdown">
-                <span class="material-icons-round" style="font-size:16px">schedule</span>
-                <span id="poll-countdown-text">${formatCountdown(activePoll.remainingSeconds)}</span>
+      <!-- Voting & Suggestions Panel -->
+      <section id="lib-panel-voting" class="${currentLibraryTab === 'voting' ? '' : 'hidden'}">
+        <div class="section-head-row" style="margin-top:0">
+          <h3>Voting &amp; Book Suggestions (${suggestions.length})</h3>
+          ${!activePoll && data.isAdmin && suggestions.length > 0 ? `<button class="btn-gradient initiate-vote-btn" style="padding:7px 14px;font-size:0.84rem"><span class="material-icons-round" style="font-size:17px">timer</span>Start Timed Vote</button>` : ''}
+        </div>
+
+        ${!activePoll && data.lastClosedPoll ? `
+          <div class="poll-winner-banner">
+            <span class="material-icons-round" style="color:var(--accent-green)">emoji_events</span>
+            <div><strong>Last Vote Winner:</strong> ${esc(data.lastClosedPoll.bookTitle)} by ${esc(data.lastClosedPoll.bookAuthor)} — added to the Reading Queue!</div>
+          </div>
+        ` : ''}
+
+        ${activePoll ? `
+          <div class="card card--gradient-border poll-card">
+            <div class="poll-card__top">
+              <div>
+                <span class="badge badge--active" style="margin-bottom:6px">Live Vote Open</span>
+                <h4 style="margin:0;font-size:1.2rem">${esc(activePoll.title)}</h4>
+                <div style="font-size:0.82rem;color:var(--text-muted);margin-top:2px">${activePoll.totalVotes} total ${activePoll.totalVotes === 1 ? 'vote' : 'votes'} &bull; Winner automatically joins the Reading Queue when time ends</div>
               </div>
-              ${activePoll.canClose ? `<button class="btn-secondary" id="close-poll-early-btn" style="padding:6px 12px;font-size:0.8rem">End Vote Now</button>` : ''}
+              <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                <div class="poll-countdown">
+                  <span class="material-icons-round" style="font-size:16px">schedule</span>
+                  <span id="poll-countdown-text">${formatCountdown(activePoll.remainingSeconds)}</span>
+                </div>
+                ${activePoll.canClose ? `<button class="btn-secondary" id="close-poll-early-btn" style="padding:6px 12px;font-size:0.8rem">End Vote Now</button>` : ''}
+              </div>
+            </div>
+
+            <div class="poll-options">
+              ${activePoll.options.map((o) => {
+        const pct = activePoll.totalVotes > 0 ? Math.round((o.voteCount / activePoll.totalVotes) * 100) : 0;
+        const isVoted = activePoll.myVoteBookId === o.bookId;
+        return `
+                  <div class="poll-option ${isVoted ? 'voted' : ''}">
+                    <img class="open-book-btn" data-id="${o.bookId}" src="${esc(o.coverArtURL)}" alt="">
+                    <div class="poll-option__main">
+                      <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
+                        <strong class="open-book-btn" data-id="${o.bookId}" style="cursor:pointer">${esc(o.bookTitle)}</strong>
+                        <span style="font-size:0.82rem;font-weight:700;color:var(--accent-green)">${o.voteCount} ${o.voteCount === 1 ? 'vote' : 'votes'} (${pct}%)</span>
+                      </div>
+                      <div style="font-size:0.8rem;color:var(--text-muted)">by ${esc(o.bookAuthor)} &bull; Suggested by ${esc(o.suggestedByName)}</div>
+                      <div class="poll-bar-track"><div class="poll-bar-fill" style="width:${pct}%"></div></div>
+                    </div>
+                    <button class="${isVoted ? 'btn-secondary' : 'btn-gradient'} cast-vote-btn" data-book-id="${o.bookId}" style="padding:7px 14px;font-size:0.82rem;flex-shrink:0">
+                      ${isVoted ? 'Voted ✓' : 'Vote'}
+                    </button>
+                  </div>
+                `;
+      }).join('')}
             </div>
           </div>
+        ` : ''}
 
-          <div class="poll-options">
-            ${activePoll.options.map((o) => {
-      const pct = activePoll.totalVotes > 0 ? Math.round((o.voteCount / activePoll.totalVotes) * 100) : 0;
-      const isVoted = activePoll.myVoteBookId === o.bookId;
-      return `
-                <div class="poll-option ${isVoted ? 'voted' : ''}">
-                  <img class="open-book-btn" data-id="${o.bookId}" src="${esc(o.coverArtURL)}" alt="">
-                  <div class="poll-option__main">
-                    <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
-                      <strong class="open-book-btn" data-id="${o.bookId}" style="cursor:pointer">${esc(o.bookTitle)}</strong>
-                      <span style="font-size:0.82rem;font-weight:700;color:var(--accent-green)">${o.voteCount} ${o.voteCount === 1 ? 'vote' : 'votes'} (${pct}%)</span>
-                    </div>
-                    <div style="font-size:0.8rem;color:var(--text-muted)">by ${esc(o.bookAuthor)} &bull; Suggested by ${esc(o.suggestedByName)}</div>
-                    <div class="poll-bar-track"><div class="poll-bar-fill" style="width:${pct}%"></div></div>
-                  </div>
-                  <button class="${isVoted ? 'btn-secondary' : 'btn-gradient'} cast-vote-btn" data-book-id="${o.bookId}" style="padding:7px 14px;font-size:0.82rem;flex-shrink:0">
-                    ${isVoted ? 'Voted ✓' : 'Vote'}
-                  </button>
-                </div>
-              `;
-    }).join('')}
-          </div>
+        ${suggestions.length === 0 ? `
+          <div class="card empty-state">No suggested books waiting for a vote yet. Click <strong>Suggest a Book</strong> to nominate one!</div>
+        ` : `
+          <div class="books-grid">${suggestions.map((b) => bookCard(b, { showSuggestionActions: true })).join('')}</div>
+        `}
+      </section>
+
+      <!-- Finished Books Panel -->
+      <section id="lib-panel-finished" class="${currentLibraryTab === 'finished' ? '' : 'hidden'}">
+        <div class="section-head-row" style="margin-top:0">
+          <h3>Finished Books (${data.finished.length})</h3>
         </div>
-      ` : ''}
-
-      ${suggestions.length === 0 ? `
-        <div class="card empty-state">No suggested books waiting for a vote yet. Click <strong>Suggest a Book</strong> to nominate one!</div>
-      ` : `
-        <div class="books-grid">${suggestions.map((b) => bookCard(b, { showSuggestionActions: true })).join('')}</div>
-      `}
-
-      <!-- Finished Books -->
-      <div class="section-head-row" style="margin-top:32px">
-        <h3>Finished Books (${data.finished.length})</h3>
-      </div>
-      ${data.finished.length === 0 ? `<div class="card empty-state">Finished books will appear here.</div>` : `<div class="books-grid">${data.finished.map((b) => bookCard(b)).join('')}</div>`}
+        ${data.finished.length === 0 ? `<div class="card empty-state">Finished books will appear here.</div>` : `<div class="books-grid">${data.finished.map((b) => bookCard(b)).join('')}</div>`}
+      </section>
     `;
+
+    const setLibraryTab = (tabName) => {
+      currentLibraryTab = tabName;
+      $app.querySelectorAll('.library-tab').forEach((btn) => {
+        const isActive = btn.dataset.libTab === tabName;
+        btn.classList.toggle('active', isActive);
+        btn.setAttribute('aria-selected', isActive ? 'true' : 'false');
+      });
+      ['queue', 'voting', 'finished'].forEach((k) => {
+        const panel = document.getElementById(`lib-panel-${k}`);
+        if (panel) panel.classList.toggle('hidden', k !== tabName);
+      });
+    };
+
+    $app.querySelectorAll('.library-tab').forEach((btn) => {
+      btn.onclick = () => setLibraryTab(btn.dataset.libTab);
+    });
+    const jumpToVoteBtn = $app.querySelector('.switch-to-voting-btn');
+    if (jumpToVoteBtn) jumpToVoteBtn.onclick = () => setLibraryTab('voting');
 
     // Live countdown for active poll -> auto-refresh when time ends to select winner!
     if (activePoll) {
@@ -1452,7 +1571,7 @@
               ${suggestions.map((b) => `
                 <label class="poll-pick-item">
                   <input type="checkbox" name="bookIds" value="${b.bookId}" checked>
-                  <img src="${esc(b.coverArtURL || 'img/books.jpg')}" alt="">
+                  <img src="${esc(b.coverArtURL || 'img/book-placeholder.svg')}" alt="">
                   <div style="min-width:0">
                     <div style="font-weight:700;font-size:0.88rem">${esc(b.bookTitle)}</div>
                     <div style="font-size:0.78rem;color:var(--text-muted)">by ${esc(b.bookAuthor)}</div>
@@ -1490,7 +1609,7 @@
             });
             close();
             toast('Book vote is now open!');
-            renderLibraryView();
+            renderLibraryView('voting');
           } catch (err) { toast(err.message, true); }
         };
       });
@@ -1502,18 +1621,26 @@
 
     $app.querySelectorAll('.remove-suggestion-btn').forEach((btn) => {
       btn.onclick = async () => {
-        if (!confirm('Remove this book suggestion?')) return;
+        const msg = btn.dataset.inPoll === '1'
+          ? 'Remove this book from the active vote and voting queue?'
+          : 'Remove this book from the voting queue?';
+        if (!confirm(msg)) return;
         try {
           await api('book_remove_suggestion', { method: 'POST', body: { bookId: Number(btn.dataset.id) } });
-          toast('Suggestion removed');
+          toast('Removed from voting queue');
           renderLibraryView();
         } catch (err) { toast(err.message, true); }
       };
     });
 
     document.getElementById('add-book-modal-btn').onclick = () => {
-      openModal('Suggest a Book for Voting', `
-        <div class="book-search-box" style="margin-bottom:16px">
+      openModal('Suggest a Read for Voting', `
+        <div class="auth-tabs" style="margin-bottom:16px">
+          <button type="button" class="auth-tab active" id="suggest-tab-book">Published Book</button>
+          <button type="button" class="auth-tab" id="suggest-tab-online">Fanfic / Online Work</button>
+        </div>
+
+        <div id="suggest-book-search-panel" class="book-search-box" style="margin-bottom:16px">
           <label style="font-size:0.83rem;font-weight:600;color:var(--text-muted)">Search by Title, Author, or ISBN (auto-fills cover &amp; details)</label>
           <div class="book-search-row">
             <input type="text" id="book-search-input" placeholder="e.g. Dune, Project Hail Mary, The Hobbit...">
@@ -1523,14 +1650,43 @@
           <div id="book-search-results" class="book-search-results hidden"></div>
         </div>
 
+        <div id="suggest-online-link-panel" class="book-search-box hidden" style="margin-bottom:16px">
+          <label style="font-size:0.83rem;font-weight:600;color:var(--text-muted)">Paste a link to pull title, author, cover &amp; summary (or enter details manually below)</label>
+          <div class="platform-chips">
+            <span class="platform-chip">AO3</span>
+            <span class="platform-chip">Webtoon</span>
+            <span class="platform-chip">Wattpad</span>
+            <span class="platform-chip">Royal Road</span>
+            <span class="platform-chip">Tapas</span>
+            <span class="platform-chip">Any Reading Link</span>
+          </div>
+          <div class="book-search-row">
+            <input type="url" id="work-link-input" placeholder="https://archiveofourown.org/works/... or webtoons.com/...">
+            <button type="button" class="btn-gradient" id="work-fetch-btn" style="padding:8px 16px;font-size:0.86rem;white-space:nowrap">Pull Details</button>
+          </div>
+          <div id="work-fetch-status" style="font-size:0.8rem;color:var(--text-muted)"></div>
+        </div>
+
         <form id="add-book-form" class="form-stack">
           <input type="hidden" name="coverArtUrl" id="book-cover-url-input" value="">
-          <div class="field"><label>Book Title</label><input type="text" name="bookTitle" id="book-title-input" required></div>
-          <div class="field"><label>Author</label><input type="text" name="bookAuthor" id="book-author-input" required></div>
+          <input type="hidden" name="workType" id="book-worktype-hidden" value="book">
+
+          <div class="field hidden" id="work-type-field">
+            <label>Work Category</label>
+            <select id="work-type-select">
+              <option value="fanfic">Fan Fiction (AO3, FFN, etc.)</option>
+              <option value="webtoon">Webtoon / Webcomic</option>
+              <option value="webnovel">Web Novel / Serial (Wattpad, Royal Road, etc.)</option>
+              <option value="online">Other Online Work</option>
+            </select>
+          </div>
+
+          <div class="field"><label id="book-title-label">Book Title</label><input type="text" name="bookTitle" id="book-title-input" required></div>
+          <div class="field"><label id="book-author-label">Author</label><input type="text" name="bookAuthor" id="book-author-input" required></div>
           <div class="field">
             <label>Cover Art</label>
             <div class="book-cover-preview-row">
-              <img id="book-cover-preview" src="img/books.jpg" alt="Cover preview">
+              <img id="book-cover-preview" src="img/book-placeholder.svg" alt="Cover preview">
               <div style="flex:1;display:flex;flex-direction:column;gap:6px">
                 <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
                   <label class="btn-secondary" style="cursor:pointer;padding:6px 12px;font-size:0.82rem">
@@ -1539,15 +1695,34 @@
                   </label>
                   <button type="button" class="btn-secondary" id="book-cover-clear" style="padding:6px 12px;font-size:0.82rem">Reset</button>
                 </div>
-                <div id="book-cover-hint" style="font-size:0.78rem;color:var(--text-muted)">Search above to fetch cover art automatically, or upload your own.</div>
+                <div id="book-cover-hint" style="font-size:0.78rem;color:var(--text-muted)">Search or pull a link above to fetch cover art automatically, or upload your own.</div>
               </div>
             </div>
           </div>
-          <div class="field"><label>Where to Buy / Info URL (optional)</label><input type="url" name="whereToBuy" id="book-buy-input" placeholder="https://..."></div>
+          <div class="field">
+            <label id="book-link-label">Where to Buy / Info URL (optional)</label>
+            <input type="url" name="whereToBuy" id="book-buy-input" placeholder="https://...">
+          </div>
           <div class="field"><label>Short Summary (optional)</label><textarea name="bookDescription" id="book-desc-input" rows="3"></textarea></div>
-          <button type="submit" class="btn-gradient">Submit Book to Voting Section</button>
+          <button type="submit" class="btn-gradient" id="book-submit-btn">Submit Book to Voting Section</button>
         </form>
       `, (close) => {
+        const tabBook = document.getElementById('suggest-tab-book');
+        const tabOnline = document.getElementById('suggest-tab-online');
+        const bookSearchPanel = document.getElementById('suggest-book-search-panel');
+        const onlineLinkPanel = document.getElementById('suggest-online-link-panel');
+        const workTypeField = document.getElementById('work-type-field');
+        const workTypeSelect = document.getElementById('work-type-select');
+        const workTypeHidden = document.getElementById('book-worktype-hidden');
+        const workLinkInput = document.getElementById('work-link-input');
+        const workFetchBtn = document.getElementById('work-fetch-btn');
+        const workFetchStatus = document.getElementById('work-fetch-status');
+
+        const titleLabel = document.getElementById('book-title-label');
+        const authorLabel = document.getElementById('book-author-label');
+        const linkLabel = document.getElementById('book-link-label');
+        const submitBtn = document.getElementById('book-submit-btn');
+
         const searchInput = document.getElementById('book-search-input');
         const searchBtn = document.getElementById('book-search-btn');
         const statusEl = document.getElementById('book-search-status');
@@ -1560,6 +1735,82 @@
         const authorInput = document.getElementById('book-author-input');
         const buyInput = document.getElementById('book-buy-input');
         const descInput = document.getElementById('book-desc-input');
+
+        const setMode = (mode) => {
+          const isOnline = mode === 'online';
+          tabBook.classList.toggle('active', !isOnline);
+          tabOnline.classList.toggle('active', isOnline);
+          bookSearchPanel.classList.toggle('hidden', isOnline);
+          onlineLinkPanel.classList.toggle('hidden', !isOnline);
+          workTypeField.classList.toggle('hidden', !isOnline);
+          workTypeHidden.value = isOnline ? workTypeSelect.value : 'book';
+          titleLabel.textContent = isOnline ? 'Work Title' : 'Book Title';
+          authorLabel.textContent = isOnline ? 'Author / Creator' : 'Author';
+          linkLabel.textContent = isOnline ? 'Link to Read Online (AO3, Webtoon, Wattpad, etc.)' : 'Where to Buy / Info URL (optional)';
+          buyInput.placeholder = isOnline ? 'https://archiveofourown.org/works/...' : 'https://...';
+          submitBtn.textContent = isOnline ? 'Submit Online Work to Voting Section' : 'Submit Book to Voting Section';
+        };
+
+        tabBook.onclick = () => setMode('book');
+        tabOnline.onclick = () => setMode('online');
+        workTypeSelect.onchange = () => {
+          if (tabOnline.classList.contains('active')) {
+            workTypeHidden.value = workTypeSelect.value;
+          }
+        };
+
+        workLinkInput.addEventListener('input', () => {
+          const v = workLinkInput.value.trim();
+          if (v) buyInput.value = v;
+        });
+
+        const runPullLinkDetails = async () => {
+          const rawUrl = workLinkInput.value.trim() || buyInput.value.trim();
+          if (!rawUrl) {
+            workFetchStatus.textContent = 'Paste a link above first.';
+            return;
+          }
+          workFetchBtn.disabled = true;
+          workFetchBtn.textContent = 'Pulling...';
+          workFetchStatus.textContent = 'Fetching details from link...';
+          try {
+            const res = await api('book_fetch_link', { method: 'POST', body: { url: rawUrl } });
+            buyInput.value = res.readUrl || rawUrl;
+            workLinkInput.value = res.readUrl || rawUrl;
+            if (res.workType && res.workType !== 'book') {
+              workTypeSelect.value = res.workType;
+              workTypeHidden.value = res.workType;
+            }
+            if (res.title) titleInput.value = res.title;
+            if (res.author) authorInput.value = res.author;
+            if (res.description) descInput.value = res.description;
+            if (res.coverUrl) {
+              coverFile.value = '';
+              coverUrlInput.value = res.coverUrl;
+              coverPreview.src = res.coverUrl;
+              coverHint.textContent = `Cover image pulled from ${res.platformLabel || 'link'}.`;
+            }
+
+            if (res.fetched) {
+              workFetchStatus.textContent = `Pulled details from ${res.platformLabel}! Review or edit any fields below.`;
+            } else {
+              workFetchStatus.textContent = res.warning || 'Link saved! Please fill in the title and author below.';
+            }
+          } catch (err) {
+            workFetchStatus.textContent = err.message || 'Could not fetch link — you can enter the details manually below.';
+          } finally {
+            workFetchBtn.disabled = false;
+            workFetchBtn.textContent = 'Pull Details';
+          }
+        };
+
+        workFetchBtn.onclick = runPullLinkDetails;
+        workLinkInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            runPullLinkDetails();
+          }
+        });
 
         let searchResultsCache = [];
         let debounceTimer = null;
@@ -1583,7 +1834,7 @@
             statusEl.textContent = `Found ${searchResultsCache.length} results — click one to fill details:`;
             resultsEl.innerHTML = searchResultsCache.map((item, idx) => `
               <button type="button" class="book-search-item" data-idx="${idx}">
-                <img src="${esc(item.coverUrl || 'img/books.jpg')}" alt="">
+                <img src="${esc(item.coverUrl || 'img/book-placeholder.svg')}" alt="">
                 <div style="min-width:0;flex:1">
                   <div style="font-weight:700;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.title)}</div>
                   <div style="font-size:0.8rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.author)}${item.year ? ` (${esc(item.year)})` : ''}</div>
@@ -1607,7 +1858,7 @@
                   coverHint.textContent = 'Cover art loaded from book search.';
                 } else {
                   coverUrlInput.value = '';
-                  coverPreview.src = 'img/books.jpg';
+                  coverPreview.src = 'img/book-placeholder.svg';
                   coverHint.textContent = 'No cover art found for this edition — you can upload one manually.';
                 }
                 resultsEl.classList.add('hidden');
@@ -1654,7 +1905,7 @@
         document.getElementById('book-cover-clear').onclick = () => {
           coverFile.value = '';
           coverUrlInput.value = '';
-          coverPreview.src = 'img/books.jpg';
+          coverPreview.src = 'img/book-placeholder.svg';
           coverHint.textContent = 'Reset to default cover.';
         };
 
@@ -1663,8 +1914,8 @@
           try {
             await api('book_add', { method: 'POST', body: new FormData(e.target), isFormData: true });
             close();
-            toast('Book submitted to the Voting section!');
-            renderLibraryView();
+            toast('Submitted to the Voting section!');
+            renderLibraryView('voting');
           } catch (err) { toast(err.message, true); }
         };
       });
@@ -1731,12 +1982,13 @@
 
       openModal(b.bookTitle, `
         <div style="display:flex;gap:16px;margin-bottom:16px">
-          <img src="${esc(b.coverArtURL || 'img/books.jpg')}" style="width:96px;height:142px;object-fit:cover;border-radius:8px;flex-shrink:0" alt="">
+          <img src="${esc(b.coverArtURL || 'img/book-placeholder.svg')}" style="width:96px;height:142px;object-fit:cover;border-radius:8px;flex-shrink:0" alt="">
           <div>
+            ${b.workType && b.workType !== 'book' ? `<div style="margin-bottom:6px">${workTypeBadgeHtml(b.workType)}</div>` : ''}
             <div style="color:var(--text-muted);margin-bottom:6px">by ${esc(b.bookAuthor)}</div>
             <div style="margin-bottom:8px">Average Rating: <strong>★ ${b.avgRating || 'No ratings yet'}</strong></div>
             <div>Your Rating: <span id="book-star-picker">${starsHtml}</span></div>
-            ${b.whereToBuy ? `<a href="${esc(b.whereToBuy)}" target="_blank" rel="noopener" class="btn-secondary" style="margin-top:10px;font-size:0.8rem">Get Book</a>` : ''}
+            ${b.whereToBuy ? `<a href="${esc(b.whereToBuy)}" target="_blank" rel="noopener" class="btn-gradient" style="margin-top:10px;padding:6px 14px;font-size:0.8rem"><span class="material-icons-round" style="font-size:16px">open_in_new</span>${esc(readLinkLabel(b.whereToBuy, b.workType))}</a>` : ''}
           </div>
         </div>
         ${b.bookDescription ? `<p style="color:var(--text-muted);font-size:0.92rem">${esc(b.bookDescription)}</p>` : ''}
@@ -1800,6 +2052,8 @@
         </div>
         <button class="btn-gradient" id="new-thread-btn"><span class="material-icons-round">add_comment</span>New Post</button>
       </div>
+
+      ${renderTimeoutBannerHtml(data.activeTimeout)}
 
       <div class="cal-filter-bar" style="margin-bottom:16px">
         ${[
@@ -2520,6 +2774,8 @@
           <button class="btn-gradient" id="schedule-event-btn"><span class="material-icons-round">add</span>Schedule Meeting / Event</button>
         </div>
 
+        ${renderTimeoutBannerHtml(data.activeTimeout)}
+
         <div class="calendar-layout">
           <div class="card">
             <div class="calendar-head">
@@ -2670,6 +2926,8 @@
     const data = await api('club_profile');
     const c = data.club;
     const pendingCount = (data.pendingRequests || []).length;
+    const bannedMembers = data.bannedMembers || [];
+    const bannedCount = bannedMembers.length;
     const adminCount = (data.members || []).filter((m) => m.role === 'admin').length;
     const myMember = (data.members || []).find((m) => Number(m.idUsers) === Number(data.currentUserId));
     const isSoleAdmin = !!(myMember && myMember.role === 'admin' && adminCount <= 1);
@@ -2700,7 +2958,33 @@
       </div>
     ` : '';
 
+    const bannedMembersHtml = `
+      <div style="margin-top:20px;padding-top:16px;border-top:1px solid var(--border)">
+        <h4 style="margin:0 0 10px">Banned Members (${bannedCount})</h4>
+        ${bannedCount === 0 ? `<div style="font-size:0.84rem;color:var(--text-muted)">No banned members in this club.</div>` : `
+          <div class="form-stack">
+            ${bannedMembers.map((b) => `
+              <div style="display:flex;justify-content:space-between;align-items:center;background:var(--surface-2);padding:10px 14px;border-radius:10px;gap:10px;flex-wrap:wrap">
+                <div style="display:flex;align-items:center;gap:10px;min-width:0">
+                  <img class="avatar avatar--sm" src="${esc(b.profilepic)}" alt="">
+                  <div style="min-width:0">
+                    <div><strong>${esc(b.displayName)}</strong> <span style="color:var(--text-muted);font-size:0.82rem">@${esc(b.uidUsers)}</span></div>
+                    <div style="font-size:0.78rem;color:var(--text-muted)">
+                      Banned by ${esc(b.bannedByName)} &bull; ${formatDate(b.createdAt)}${b.reason ? ` &bull; Reason: ${esc(b.reason)}` : ''}
+                    </div>
+                  </div>
+                </div>
+                <button type="button" class="btn-secondary unban-member-btn" data-user-id="${b.userId}" data-name="${esc(b.displayName)}" style="padding:6px 14px;font-size:0.82rem">Unban</button>
+              </div>
+            `).join('')}
+          </div>
+        `}
+      </div>
+    `;
+
     $app.innerHTML = `
+      ${renderTimeoutBannerHtml(data.activeTimeout)}
+
       <div class="club-banner">
         <div style="display:flex;align-items:flex-start;gap:18px;flex-wrap:wrap">
           ${renderClubIcon(c, 'lg')}
@@ -2727,11 +3011,11 @@
               <span>Admin Settings</span>
               ${pendingCount > 0 ? `<span class="nav-badge" style="margin-left:4px">${pendingCount}</span>` : ''}
             </button>
-          ` : (data.isStaff && pendingCount > 0 ? `
+          ` : (data.isStaff ? `
             <button class="btn-secondary" id="toggle-mod-requests-btn">
-              <span class="material-icons-round" style="font-size:18px">person_add</span>
-              <span>Join Requests</span>
-              <span class="nav-badge" style="margin-left:4px">${pendingCount}</span>
+              <span class="material-icons-round" style="font-size:18px">shield</span>
+              <span>Moderator Tools</span>
+              ${pendingCount > 0 ? `<span class="nav-badge" style="margin-left:4px">${pendingCount}</span>` : ''}
             </button>
           ` : '')}
         </div>
@@ -2815,6 +3099,8 @@
 
           ${pendingRequestsHtml}
 
+          ${bannedMembersHtml}
+
           <div style="margin-top:22px;padding-top:16px;border-top:1px solid rgba(255,77,94,0.3);display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
             <div>
               <strong style="color:#ff7a86">Danger Zone</strong>
@@ -2823,20 +3109,21 @@
             <button type="button" class="btn-danger" id="delete-club-btn">Delete Club</button>
           </div>
         </div>
-      ` : (data.isStaff && pendingCount > 0 ? `
+      ` : (data.isStaff ? `
         <div class="card hidden" id="club-mod-panel" style="margin-bottom:22px">
           <div style="display:flex;justify-content:space-between;align-items:center">
             <h3 style="margin:0">Moderator Tools</h3>
             <button type="button" class="btn-icon" id="close-mod-panel-btn" title="Hide"><span class="material-icons-round">expand_less</span></button>
           </div>
           ${pendingRequestsHtml}
+          ${bannedMembersHtml}
         </div>
       ` : '')}
 
       <div class="card">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
           <h3 style="margin:0">Members (${data.members.length})</h3>
-          ${data.isAdmin ? `<span style="font-size:0.8rem;color:var(--text-muted)">Admins can promote members to Moderator or Admin below</span>` : ''}
+          ${data.isStaff ? `<span style="font-size:0.8rem;color:var(--text-muted)">${data.isAdmin ? 'Admins can change roles, time out, remove, or ban members below' : 'Moderators can time out, remove, or ban members below'}</span>` : ''}
         </div>
         <div class="members-grid" id="club-members-grid">
           ${data.members.map((m, idx) => {
@@ -2850,15 +3137,27 @@
                   <div style="min-width:0">
                     <div style="font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(m.displayName)}</div>
                     <div style="font-size:0.78rem;color:var(--text-muted)">@${esc(m.uidUsers)}</div>
-                    ${roleBadgeHtml(m.role)}
+                    <div style="display:flex;flex-wrap:wrap;gap:5px;align-items:center">
+                      ${roleBadgeHtml(m.role)}
+                      ${m.isTimedOut ? `<span class="badge badge--timeout" style="margin-top:4px" title="${esc(m.timeoutReason || 'Timed out')}">Timed Out &middot; ${esc(m.timeoutRemainingLabel)}</span>` : ''}
+                    </div>
                   </div>
                 </div>
-                ${canEditRole ? `
-                  <select class="member-role-select" data-user-id="${m.idUsers}" data-name="${esc(m.displayName)}" onclick="event.stopPropagation()" aria-label="Role for ${esc(m.displayName)}">
-                    <option value="member" ${m.role === 'member' ? 'selected' : ''}>Member</option>
-                    <option value="moderator" ${m.role === 'moderator' ? 'selected' : ''}>Moderator</option>
-                    <option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Admin</option>
-                  </select>
+                ${(canEditRole || m.canModerate) ? `
+                  <div class="member-card__actions" onclick="event.stopPropagation()">
+                    ${canEditRole ? `
+                      <select class="member-role-select" data-user-id="${m.idUsers}" data-name="${esc(m.displayName)}" aria-label="Role for ${esc(m.displayName)}">
+                        <option value="member" ${m.role === 'member' ? 'selected' : ''}>Member</option>
+                        <option value="moderator" ${m.role === 'moderator' ? 'selected' : ''}>Moderator</option>
+                        <option value="admin" ${m.role === 'admin' ? 'selected' : ''}>Admin</option>
+                      </select>
+                    ` : ''}
+                    ${m.canModerate ? `
+                      <button type="button" class="btn-mod-action moderate-member-btn" data-user-id="${m.idUsers}" title="Moderate ${esc(m.displayName)}">
+                        <span class="material-icons-round" style="font-size:17px">gavel</span>
+                      </button>
+                    ` : ''}
+                  </div>
                 ` : ''}
               </div>
             `;
@@ -3065,11 +3364,176 @@
       };
 
       bindJoinRequestButtons();
-    } else if (data.isStaff && pendingCount > 0) {
+    } else if (data.isStaff) {
       const modPanel = document.getElementById('club-mod-panel');
-      document.getElementById('toggle-mod-requests-btn').onclick = () => modPanel.classList.toggle('hidden');
-      document.getElementById('close-mod-panel-btn').onclick = () => modPanel.classList.add('hidden');
+      const toggleModBtn = document.getElementById('toggle-mod-requests-btn');
+      const closeModBtn = document.getElementById('close-mod-panel-btn');
+      if (toggleModBtn && modPanel) toggleModBtn.onclick = () => modPanel.classList.toggle('hidden');
+      if (closeModBtn && modPanel) closeModBtn.onclick = () => modPanel.classList.add('hidden');
       bindJoinRequestButtons();
+    }
+
+    if (data.isStaff) {
+      $app.querySelectorAll('.unban-member-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          if (!confirm(`Unban ${btn.dataset.name} from ${c.clubName}?`)) return;
+          try {
+            const res = await api('club_member_unban', { method: 'POST', body: { userId: Number(btn.dataset.userId) } });
+            toast(res.message);
+            renderClubProfileView();
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+
+      $app.querySelectorAll('.moderate-member-btn').forEach((btn) => {
+        btn.onclick = (e) => {
+          e.stopPropagation();
+          const target = (data.members || []).find((m) => Number(m.idUsers) === Number(btn.dataset.userId));
+          if (!target) return;
+
+          openModal(`Moderate ${target.displayName}`, `
+            <div class="form-stack">
+              <div style="display:flex;align-items:center;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--border)">
+                <img class="avatar" src="${esc(target.profilepic)}" alt="">
+                <div style="flex:1;min-width:0">
+                  <div style="font-weight:800;font-size:1rem">${esc(target.displayName)}</div>
+                  <div style="font-size:0.82rem;color:var(--text-muted)">@${esc(target.uidUsers)} &bull; ${esc(target.role)}</div>
+                </div>
+                ${target.isTimedOut ? `<span class="badge badge--timeout">Timed Out</span>` : ''}
+              </div>
+
+              ${target.isTimedOut ? `
+                <div class="timeout-banner" style="margin:0">
+                  <span class="material-icons-round">hourglass_top</span>
+                  <div style="flex:1">
+                    <div style="font-weight:700;font-size:0.88rem">Active Time Out (${esc(target.timeoutRemainingLabel)} left)</div>
+                    ${target.timeoutReason ? `<div style="font-size:0.8rem;color:var(--text-muted)">Reason: ${esc(target.timeoutReason)}</div>` : ''}
+                    <button type="button" class="btn-secondary" id="mod-lift-timeout-btn" style="margin-top:8px;padding:5px 12px;font-size:0.78rem">Lift Time Out Now</button>
+                  </div>
+                </div>
+              ` : ''}
+
+              <form id="mod-timeout-form" class="mod-section form-stack">
+                <div class="mod-section__title">
+                  <span class="material-icons-round" style="font-size:18px;color:#ffb648">hourglass_top</span>
+                  Time Out Member
+                </div>
+                <div style="font-size:0.8rem;color:var(--text-muted);margin-top:-4px">
+                  Restricts posting, commenting, voting, and creating events in this club for a custom duration.
+                </div>
+                <div class="duration-presets">
+                  <button type="button" class="preset-chip mod-to-preset" data-val="10" data-unit="minutes">10 min</button>
+                  <button type="button" class="preset-chip mod-to-preset" data-val="1" data-unit="hours">1 hr</button>
+                  <button type="button" class="preset-chip mod-to-preset" data-val="6" data-unit="hours">6 hrs</button>
+                  <button type="button" class="preset-chip mod-to-preset" data-val="24" data-unit="hours">24 hrs</button>
+                  <button type="button" class="preset-chip mod-to-preset" data-val="3" data-unit="days">3 days</button>
+                  <button type="button" class="preset-chip mod-to-preset" data-val="7" data-unit="days">7 days</button>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label>Duration</label>
+                    <input type="number" id="mod-to-val" name="durationValue" min="1" max="365" value="1" required>
+                  </div>
+                  <div class="field">
+                    <label>Unit</label>
+                    <select id="mod-to-unit" name="durationUnit">
+                      <option value="minutes">Minutes</option>
+                      <option value="hours" selected>Hours</option>
+                      <option value="days">Days</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Reason (optional)</label>
+                  <input type="text" name="reason" placeholder="e.g. Posted spoilers without a warning" maxlength="255">
+                </div>
+                <button type="submit" class="btn-gradient" style="align-self:flex-start;padding:7px 16px;font-size:0.84rem">Apply Time Out</button>
+              </form>
+
+              <div class="mod-section mod-section--danger form-stack">
+                <div class="mod-section__title" style="color:#ff7a86">
+                  <span class="material-icons-round" style="font-size:18px">person_remove</span>
+                  Remove or Ban from Club
+                </div>
+                <div class="field">
+                  <label>Ban Reason (optional)</label>
+                  <input type="text" id="mod-ban-reason" placeholder="Reason shown to staff and in notification" maxlength="255">
+                </div>
+                <div style="display:flex;gap:10px;flex-wrap:wrap">
+                  <button type="button" class="btn-secondary" id="mod-remove-btn" style="padding:7px 14px;font-size:0.84rem">
+                    <span class="material-icons-round" style="font-size:16px">person_remove</span>Remove Member
+                  </button>
+                  <button type="button" class="btn-danger" id="mod-ban-btn" style="padding:7px 14px;font-size:0.84rem">
+                    <span class="material-icons-round" style="font-size:16px;vertical-align:middle;margin-right:4px">block</span>Ban from Club
+                  </button>
+                </div>
+                <div style="font-size:0.76rem;color:var(--text-muted)">
+                  <strong>Remove</strong> kicks them out (they can rejoin later). <strong>Ban</strong> removes them and blocks rejoining until unbanned.
+                </div>
+              </div>
+            </div>
+          `, (close) => {
+            document.querySelectorAll('.mod-to-preset').forEach((chip) => {
+              chip.onclick = () => {
+                document.getElementById('mod-to-val').value = chip.dataset.val;
+                document.getElementById('mod-to-unit').value = chip.dataset.unit;
+              };
+            });
+
+            const liftBtn = document.getElementById('mod-lift-timeout-btn');
+            if (liftBtn) {
+              liftBtn.onclick = async () => {
+                try {
+                  const res = await api('club_member_clear_timeout', { method: 'POST', body: { userId: Number(target.idUsers) } });
+                  close();
+                  toast(res.message);
+                  renderClubProfileView();
+                } catch (err) { toast(err.message, true); }
+              };
+            }
+
+            document.getElementById('mod-timeout-form').onsubmit = async (ev) => {
+              ev.preventDefault();
+              const fd = new FormData(ev.target);
+              try {
+                const res = await api('club_member_timeout', {
+                  method: 'POST',
+                  body: {
+                    userId: Number(target.idUsers),
+                    durationValue: Number(fd.get('durationValue')),
+                    durationUnit: fd.get('durationUnit'),
+                    reason: fd.get('reason'),
+                  },
+                });
+                close();
+                toast(res.message);
+                renderClubProfileView();
+              } catch (err) { toast(err.message, true); }
+            };
+
+            document.getElementById('mod-remove-btn').onclick = async () => {
+              if (!confirm(`Remove ${target.displayName} from ${c.clubName}? They will be able to rejoin later.`)) return;
+              try {
+                const res = await api('club_member_remove', { method: 'POST', body: { userId: Number(target.idUsers) } });
+                close();
+                toast(res.message);
+                renderClubProfileView();
+              } catch (err) { toast(err.message, true); }
+            };
+
+            document.getElementById('mod-ban-btn').onclick = async () => {
+              if (!confirm(`Ban ${target.displayName} from ${c.clubName}? They will be removed and blocked from rejoining until unbanned.`)) return;
+              const reason = document.getElementById('mod-ban-reason').value.trim();
+              try {
+                const res = await api('club_member_ban', { method: 'POST', body: { userId: Number(target.idUsers), reason } });
+                close();
+                toast(res.message);
+                renderClubProfileView();
+              } catch (err) { toast(err.message, true); }
+            };
+          });
+        };
+      });
     }
   }
 
@@ -3135,11 +3599,13 @@
               </div>
               <p style="color:var(--text-muted);font-size:0.88rem;margin:0 0 12px">${esc(c.clubDescription || 'No description yet.')}</p>
               <div style="font-size:0.8rem;color:var(--text-muted);margin-bottom:14px">${c.memberCount} ${c.memberCount === 1 ? 'member' : 'members'}</div>
-              ${!c.isPrivate
-            ? `<button class="btn-gradient join-public-btn" data-id="${c.clubId}" style="padding:7px 14px;font-size:0.84rem">Join Public Club</button>`
-            : (c.requestStatus === 'pending'
-              ? `<span class="badge badge--private">Request Pending</span>`
-              : `<button class="btn-secondary request-join-btn" data-id="${c.clubId}">Request to Join</button>`)}
+              ${c.isBanned
+            ? `<span class="badge badge--banned">Banned from Club</span>`
+            : (!c.isPrivate
+              ? `<button class="btn-gradient join-public-btn" data-id="${c.clubId}" style="padding:7px 14px;font-size:0.84rem">Join Public Club</button>`
+              : (c.requestStatus === 'pending'
+                ? `<span class="badge badge--private">Request Pending</span>`
+                : `<button class="btn-secondary request-join-btn" data-id="${c.clubId}">Request to Join</button>`))}
             </div>
           `).join('')}
         </div>
@@ -3357,8 +3823,8 @@
                 <div class="fav-book-card">
                   ${data.isOwn ? `<button type="button" class="fav-book-remove" data-id="${esc(b.id)}" title="Remove"><span class="material-icons-round" style="font-size:15px">close</span></button>` : ''}
                   ${b.infoLink
-        ? `<a href="${esc(b.infoLink)}" target="_blank" rel="noopener"><img class="fav-book-card__cover" src="${esc(b.coverUrl || 'img/books.jpg')}" alt="${esc(b.title)}"></a>`
-        : `<img class="fav-book-card__cover" src="${esc(b.coverUrl || 'img/books.jpg')}" alt="${esc(b.title)}">`}
+        ? `<a href="${esc(b.infoLink)}" target="_blank" rel="noopener"><img class="fav-book-card__cover" src="${esc(b.coverUrl || 'img/book-placeholder.svg')}" alt="${esc(b.title)}"></a>`
+        : `<img class="fav-book-card__cover" src="${esc(b.coverUrl || 'img/book-placeholder.svg')}" alt="${esc(b.title)}">`}
                   <div class="fav-book-card__meta">
                     <div class="fav-book-card__title">${esc(b.title)}</div>
                     <div class="fav-book-card__author">${esc(b.author)}</div>
@@ -3566,7 +4032,7 @@
               <div class="field">
                 <label>Cover Art</label>
                 <div class="book-cover-preview-row">
-                  <img id="fav-book-cover-preview" src="img/books.jpg" alt="">
+                  <img id="fav-book-cover-preview" src="img/book-placeholder.svg" alt="">
                   <div>
                     <label class="btn-secondary" style="cursor:pointer;padding:6px 12px;font-size:0.82rem">
                       <span class="material-icons-round" style="font-size:16px">upload</span>Upload Cover
@@ -3607,7 +4073,7 @@
                 sStatus.textContent = `Found ${cache.length} results — click one to fill:`;
                 sResults.innerHTML = cache.map((item, idx) => `
                   <button type="button" class="book-search-item" data-idx="${idx}">
-                    <img src="${esc(item.coverUrl || 'img/books.jpg')}" alt="">
+                    <img src="${esc(item.coverUrl || 'img/book-placeholder.svg')}" alt="">
                     <div style="min-width:0;flex:1">
                       <div style="font-weight:700;font-size:0.9rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.title)}</div>
                       <div style="font-size:0.8rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(item.author)}${item.year ? ` (${esc(item.year)})` : ''}</div>
@@ -3624,7 +4090,7 @@
                     cLink.value = picked.infoLink || '';
                     cFile.value = '';
                     cUrl.value = picked.coverUrl || '';
-                    cPrev.src = picked.coverUrl || 'img/books.jpg';
+                    cPrev.src = picked.coverUrl || 'img/book-placeholder.svg';
                     sResults.classList.add('hidden');
                     sStatus.textContent = `Selected "${picked.title}"`;
                   };

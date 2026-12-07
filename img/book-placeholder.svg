@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 450" width="300" height="450">
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1a2232"/>
+      <stop offset="55%" stop-color="#131822"/>
+      <stop offset="100%" stop-color="#0f151d"/>
+    </linearGradient>
+    <linearGradient id="accentGrad" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#1eadf0"/>
+      <stop offset="100%" stop-color="#0afb60"/>
+    </linearGradient>
+    <linearGradient id="spineGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0c1017"/>
+      <stop offset="65%" stop-color="#182030"/>
+      <stop offset="100%" stop-color="#0d121b"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="55%" cy="46%" r="50%">
+      <stop offset="0%" stop-color="#1eadf0" stop-opacity="0.22"/>
+      <stop offset="60%" stop-color="#0afb60" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0f1218" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Cover Base -->
+  <rect width="300" height="450" fill="url(#bgGrad)"/>
+  <rect width="300" height="450" fill="url(#glow)"/>
+
+  <!-- Book Spine Shadow & Groove -->
+  <rect x="0" y="0" width="28" height="450" fill="url(#spineGrad)"/>
+  <line x1="28" y1="0" x2="28" y2="450" stroke="#1eadf0" stroke-opacity="0.22" stroke-width="1.5"/>
+  <line x1="31" y1="0" x2="31" y2="450" stroke="#000000" stroke-opacity="0.45" stroke-width="2"/>
+
+  <!-- Subtle Spine Bands -->
+  <rect x="4" y="64" width="20" height="4" rx="2" fill="url(#accentGrad)" opacity="0.45"/>
+  <rect x="4" y="382" width="20" height="4" rx="2" fill="url(#accentGrad)" opacity="0.45"/>
+
+  <!-- Bookmark Ribbon -->
+  <path d="M236 0 H262 V66 L249 54 L236 66 Z" fill="url(#accentGrad)" opacity="0.9"/>
+
+  <!-- Embossed Inner Frame -->
+  <rect x="46" y="28" width="230" height="394" rx="14" fill="none" stroke="url(#accentGrad)" stroke-opacity="0.26" stroke-width="1.5"/>
+  <rect x="54" y="36" width="214" height="378" rx="10" fill="none" stroke="#ffffff" stroke-opacity="0.06" stroke-width="1"/>
+
+  <!-- Subtle Corner Accents -->
+  <circle cx="68" cy="50" r="2.5" fill="#1eadf0" opacity="0.5"/>
+  <circle cx="254" cy="400" r="2.5" fill="#0afb60" opacity="0.5"/>
+
+  <!-- Center Emblem Circle -->
+  <circle cx="161" cy="196" r="56" fill="#171f2e" stroke="url(#accentGrad)" stroke-width="2" stroke-opacity="0.65"/>
+  <circle cx="161" cy="196" r="46" fill="none" stroke="#ffffff" stroke-opacity="0.07" stroke-width="1"/>
+
+  <!-- Stylized Open Book Icon -->
+  <g transform="translate(161, 196)" fill="none" stroke="url(#accentGrad)" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round">
+    <!-- Left Page -->
+    <path d="M0 -14 C-10 -22, -26 -22, -34 -16 V16 C-26 10, -10 10, 0 18"/>
+    <!-- Right Page -->
+    <path d="M0 -14 C10 -22, 26 -22, 34 -16 V16 C26 10, 10 10, 0 18"/>
+    <!-- Center Fold -->
+    <line x1="0" y1="-14" x2="0" y2="18"/>
+    <!-- Subtle Page Lines -->
+    <path d="M-24 -6 C-18 -8, -11 -7, -7 -4" stroke-width="2" opacity="0.65"/>
+    <path d="M-24 3 C-18 1, -11 2, -7 5" stroke-width="2" opacity="0.65"/>
+    <path d="M24 -6 C18 -8, 11 -7, 7 -4" stroke-width="2" opacity="0.65"/>
+    <path d="M24 3 C18 1, 11 2, 7 5" stroke-width="2" opacity="0.65"/>
+  </g>
+
+  <!-- Playful Sparkles -->
+  <g fill="url(#accentGrad)">
+    <path d="M214 134 L216.5 140.5 L223 143 L216.5 145.5 L214 152 L211.5 145.5 L205 143 L211.5 140.5 Z" opacity="0.85"/>
+    <circle cx="104" cy="148" r="3" opacity="0.65"/>
+    <circle cx="222" cy="236" r="2.5" opacity="0.55"/>
+  </g>
+
+  <!-- Decorative Minimalist Cover Lines -->
+  <rect x="97" y="286" width="128" height="8" rx="4" fill="url(#accentGrad)" opacity="0.45"/>
+  <rect x="119" y="306" width="84" height="6" rx="3" fill="#98a2b3" opacity="0.32"/>
+  <rect x="137" y="324" width="48" height="5" rx="2.5" fill="#98a2b3" opacity="0.2"/>
+</svg>

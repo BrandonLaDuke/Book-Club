@@ -48,6 +48,14 @@ function normalizeAvatar(?string $url): string {
     return $url;
 }
 
+function normalizeBookCover(?string $url): string {
+    $v = trim((string) ($url ?? ''));
+    if ($v === '' || $v === 'img/books.jpg') {
+        return 'img/book-placeholder.svg';
+    }
+    return $v;
+}
+
 function sanitizeClubIconValue(?string $val): string {
     $v = trim((string) $val);
     if ($v === '') {
@@ -155,6 +163,283 @@ function fetchExternalJson(string $url): ?array {
     return is_array($decoded) ? $decoded : null;
 }
 
+function isPublicExternalUrl(string $url): bool {
+    $parts = parse_url($url);
+    if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
+        return false;
+    }
+    $scheme = strtolower($parts['scheme']);
+    if (!in_array($scheme, ['http', 'https'], true)) {
+        return false;
+    }
+    $host = strtolower($parts['host']);
+    if ($host === 'localhost' || str_ends_with($host, '.local') || str_ends_with($host, '.internal')) {
+        return false;
+    }
+    $ip = gethostbyname($host);
+    if ($ip === $host && !filter_var($host, FILTER_VALIDATE_IP)) {
+        return false;
+    }
+    return (bool) filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE);
+}
+
+function detectOnlineWorkPlatform(string $url): array {
+    $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+    $host = preg_replace('/^www\./', '', $host);
+
+    if (str_contains($host, 'archiveofourown.org') || str_contains($host, 'ao3.org')) {
+        return ['platform' => 'ao3', 'label' => 'AO3', 'workType' => 'fanfic'];
+    }
+    if (str_contains($host, 'fanfiction.net')) {
+        return ['platform' => 'ffn', 'label' => 'FanFiction.net', 'workType' => 'fanfic'];
+    }
+    if (str_contains($host, 'webtoons.com')) {
+        return ['platform' => 'webtoon', 'label' => 'Webtoon', 'workType' => 'webtoon'];
+    }
+    if (str_contains($host, 'tapas.io')) {
+        return ['platform' => 'tapas', 'label' => 'Tapas', 'workType' => 'webtoon'];
+    }
+    if (str_contains($host, 'wattpad.com')) {
+        return ['platform' => 'wattpad', 'label' => 'Wattpad', 'workType' => 'webnovel'];
+    }
+    if (str_contains($host, 'royalroad.com')) {
+        return ['platform' => 'royalroad', 'label' => 'Royal Road', 'workType' => 'webnovel'];
+    }
+    if (str_contains($host, 'scribblehub.com')) {
+        return ['platform' => 'scribblehub', 'label' => 'Scribble Hub', 'workType' => 'webnovel'];
+    }
+    if (str_contains($host, 'spacebattles.com') || str_contains($host, 'sufficientvelocity.com')) {
+        return ['platform' => 'forum', 'label' => 'Web Fiction', 'workType' => 'fanfic'];
+    }
+    return ['platform' => 'online', 'label' => 'Online Work', 'workType' => 'online'];
+}
+
+function fetchExternalHtml(string $url): ?string {
+    if (!isPublicExternalUrl($url)) {
+        return null;
+    }
+    if (function_exists('curl_init')) {
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+        curl_setopt($ch, CURLOPT_MAXREDIRS, 4);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 8);
+        curl_setopt($ch, CURLOPT_ENCODING, '');
+        curl_setopt($ch, CURLOPT_HTTPHEADER, [
+            'User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+            'Accept-Language: en-US,en;q=0.9',
+        ]);
+        $raw = curl_exec($ch);
+        $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+        if ($raw !== false && $code >= 200 && $code < 300) {
+            return strlen($raw) > 1500000 ? substr($raw, 0, 1500000) : $raw;
+        }
+        return null;
+    }
+
+    $ctx = stream_context_create([
+        'http' => [
+            'timeout' => 8,
+            'header' => "User-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64)\r\nAccept: text/html\r\n",
+        ],
+    ]);
+    $raw = @file_get_contents($url, false, $ctx, 0, 1500000);
+    return $raw !== false ? $raw : null;
+}
+
+function resolveRelativeUrl(string $candidate, string $baseUrl): string {
+    $c = trim($candidate);
+    if ($c === '') {
+        return '';
+    }
+    if (preg_match('#^https?://#i', $c)) {
+        return $c;
+    }
+    $parts = parse_url($baseUrl);
+    if (!$parts || empty($parts['scheme']) || empty($parts['host'])) {
+        return '';
+    }
+    if (str_starts_with($c, '//')) {
+        return $parts['scheme'] . ':' . $c;
+    }
+    if (str_starts_with($c, '/')) {
+        return $parts['scheme'] . '://' . $parts['host'] . $c;
+    }
+    return '';
+}
+
+function cleanTextWhitespace(string $s): string {
+    return trim((string) preg_replace('/\s+/u', ' ', html_entity_decode($s, ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+}
+
+function extractOnlineWorkMetadata(string $html, string $url, array $platformInfo): array {
+    $prev = libxml_use_internal_errors(true);
+    $dom = new DOMDocument();
+    @$dom->loadHTML('<?xml encoding="utf-8" ?>' . $html, LIBXML_NOWARNING | LIBXML_NOERROR);
+    libxml_clear_errors();
+    libxml_use_internal_errors($prev);
+
+    $xp = new DOMXPath($dom);
+
+    $getMeta = function (string $key) use ($xp): string {
+        $nodes = $xp->query("//meta[@property='$key']/@content | //meta[@name='$key']/@content");
+        if ($nodes && $nodes->length > 0) {
+            return cleanTextWhitespace((string) $nodes->item(0)->nodeValue);
+        }
+        return '';
+    };
+
+    $title = $getMeta('og:title') ?: $getMeta('twitter:title');
+    $author = $getMeta('author') ?: $getMeta('book:author') ?: $getMeta('books:author') ?: $getMeta('com-linewebtoon:webtoon:author');
+    $description = $getMeta('og:description') ?: $getMeta('twitter:description') ?: $getMeta('description');
+    $coverUrl = $getMeta('og:image') ?: $getMeta('twitter:image');
+
+    // Parse JSON-LD structured data if present
+    $ldNodes = $xp->query('//script[@type="application/ld+json"]');
+    if ($ldNodes) {
+        foreach ($ldNodes as $node) {
+            $decoded = json_decode((string) $node->textContent, true);
+            if (!is_array($decoded)) continue;
+            $items = isset($decoded['@graph']) && is_array($decoded['@graph']) ? $decoded['@graph'] : [$decoded];
+            foreach ($items as $item) {
+                if (!is_array($item)) continue;
+                if ($title === '' && !empty($item['name']) && is_string($item['name'])) {
+                    $title = cleanTextWhitespace($item['name']);
+                }
+                if ($author === '' && !empty($item['author'])) {
+                    if (is_string($item['author'])) {
+                        $author = cleanTextWhitespace($item['author']);
+                    } elseif (is_array($item['author'])) {
+                        if (!empty($item['author']['name'])) {
+                            $author = cleanTextWhitespace((string) $item['author']['name']);
+                        } elseif (!empty($item['author'][0]['name'])) {
+                            $author = cleanTextWhitespace((string) $item['author'][0]['name']);
+                        }
+                    }
+                }
+                if ($description === '' && !empty($item['description']) && is_string($item['description'])) {
+                    $description = cleanTextWhitespace($item['description']);
+                }
+                if ($coverUrl === '' && !empty($item['image'])) {
+                    if (is_string($item['image'])) {
+                        $coverUrl = trim($item['image']);
+                    } elseif (is_array($item['image']) && !empty($item['image']['url'])) {
+                        $coverUrl = trim((string) $item['image']['url']);
+                    }
+                }
+            }
+        }
+    }
+
+    $pageTitleNodes = $xp->query('//title');
+    $pageTitle = ($pageTitleNodes && $pageTitleNodes->length > 0)
+        ? cleanTextWhitespace((string) $pageTitleNodes->item(0)->textContent)
+        : '';
+
+    $platform = $platformInfo['platform'];
+
+    // Platform-specific DOM extraction
+    if ($platform === 'ao3') {
+        $h2 = $xp->query('//h2[contains(concat(" ", normalize-space(@class), " "), " title ")]');
+        if ($h2 && $h2->length > 0) {
+            $t = cleanTextWhitespace((string) $h2->item(0)->textContent);
+            if ($t !== '') $title = $t;
+        }
+        $authNodes = $xp->query('//a[@rel="author"]');
+        if ($authNodes && $authNodes->length > 0) {
+            $names = [];
+            foreach ($authNodes as $an) {
+                $n = cleanTextWhitespace((string) $an->textContent);
+                if ($n !== '' && !in_array($n, $names, true)) {
+                    $names[] = $n;
+                }
+            }
+            if (!empty($names)) {
+                $author = implode(', ', $names);
+            }
+        } elseif ($author === '') {
+            $byline = $xp->query('//h3[contains(concat(" ", normalize-space(@class), " "), " byline ")]');
+            if ($byline && $byline->length > 0) {
+                $author = cleanTextWhitespace((string) $byline->item(0)->textContent);
+            }
+        }
+        $sumNodes = $xp->query('//div[contains(@class, "summary")]//blockquote[contains(@class, "userstuff")]');
+        if ($sumNodes && $sumNodes->length > 0) {
+            $s = cleanTextWhitespace((string) $sumNodes->item(0)->textContent);
+            if ($s !== '') $description = $s;
+        }
+        // Fallback parse from AO3 <title>: "Work Title - Author - Fandom [Archive of Our Own]"
+        if (($title === '' || $author === '') && preg_match('/^(.+?)\s+-\s+(.+?)\s+-\s+.+?\[Archive of Our Own\]/i', $pageTitle, $m)) {
+            if ($title === '') $title = cleanTextWhitespace($m[1]);
+            if ($author === '') $author = cleanTextWhitespace($m[2]);
+        }
+    } elseif ($platform === 'webtoon') {
+        $subj = $xp->query('//h1[contains(@class, "subj")]');
+        if ($subj && $subj->length > 0) {
+            $t = cleanTextWhitespace((string) $subj->item(0)->textContent);
+            if ($t !== '') $title = $t;
+        }
+        if ($author === '') {
+            $authEl = $xp->query('//*[contains(@class, "author_area")] | //span[contains(@class, "author")]');
+            if ($authEl && $authEl->length > 0) {
+                $a = cleanTextWhitespace((string) $authEl->item(0)->textContent);
+                $a = trim((string) preg_replace('/\bauthor info\b/i', '', $a));
+                if ($a !== '') $author = $a;
+            }
+        }
+        $sumEl = $xp->query('//p[contains(@class, "summary")]');
+        if ($sumEl && $sumEl->length > 0) {
+            $s = cleanTextWhitespace((string) $sumEl->item(0)->textContent);
+            if ($s !== '') $description = $s;
+        }
+    } elseif ($platform === 'royalroad') {
+        $h1 = $xp->query('//h1');
+        if ($h1 && $h1->length > 0) {
+            $t = cleanTextWhitespace((string) $h1->item(0)->textContent);
+            if ($t !== '') $title = $t;
+        }
+        if ($author === '') {
+            $authEl = $xp->query('//h4//a');
+            if ($authEl && $authEl->length > 0) {
+                $author = cleanTextWhitespace((string) $authEl->item(0)->textContent);
+            }
+        }
+        $sumEl = $xp->query('//div[contains(@class, "description")]');
+        if ($sumEl && $sumEl->length > 0) {
+            $s = cleanTextWhitespace((string) $sumEl->item(0)->textContent);
+            if ($s !== '') $description = $s;
+        }
+    } elseif ($platform === 'wattpad') {
+        if ($author === '' && preg_match('/^(.+?)\s+-\s+(.+?)\s+-\s+Wattpad$/i', $pageTitle, $m)) {
+            if ($title === '') $title = cleanTextWhitespace($m[1]);
+            $author = cleanTextWhitespace($m[2]);
+        }
+    }
+
+    if ($title === '' && $pageTitle !== '') {
+        $title = $pageTitle;
+    }
+
+    // Clean common trailing site branding from titles
+    $title = trim((string) preg_replace('/\s*(\||-|—|–)\s*(WEBTOON|Archive of Our Own|Wattpad|Royal Road|Tapas|FanFiction|Scribble Hub).*$/i', '', $title));
+    $title = trim((string) preg_replace('/\s*\[Archive of Our Own\]$/i', '', $title));
+
+    if (strlen($description) > 600) {
+        $description = substr($description, 0, 597) . '...';
+    }
+
+    $resolvedCover = resolveRelativeUrl($coverUrl, $url);
+
+    return [
+        'title'       => $title,
+        'author'      => $author,
+        'description' => $description,
+        'coverUrl'    => $resolvedCover,
+    ];
+}
+
 function handleImageUpload(string $fieldName): ?string {
     if (!isset($_FILES[$fieldName]) || $_FILES[$fieldName]['error'] === UPLOAD_ERR_NO_FILE) {
         return null;
@@ -221,6 +506,78 @@ function requireActiveClub(PDO $conn, array $user): array {
     return $club;
 }
 
+function formatRemainingDuration(int $seconds): string {
+    $s = max(1, $seconds);
+    $days = intdiv($s, 86400);
+    $hrs = intdiv($s % 86400, 3600);
+    $mins = intdiv($s % 3600, 60);
+    if ($days > 0) {
+        return $hrs > 0 ? "{$days}d {$hrs}h" : "{$days}d";
+    }
+    if ($hrs > 0) {
+        return $mins > 0 ? "{$hrs}h {$mins}m" : "{$hrs}h";
+    }
+    return max(1, $mins) . 'm';
+}
+
+function getClubRole(PDO $conn, int $userId, int $clubId): ?string {
+    if (!empty($_SESSION['admin'])) {
+        return 'admin';
+    }
+    $stmt = $conn->prepare("SELECT role FROM clubMembers WHERE clubId = ? AND userId = ?");
+    $stmt->execute([$clubId, $userId]);
+    $role = $stmt->fetchColumn();
+    return $role !== false ? (string) $role : null;
+}
+
+function canModerateTarget(string $actorRole, string $targetRole): bool {
+    if ($actorRole === 'admin') {
+        return in_array($targetRole, ['member', 'moderator'], true);
+    }
+    if ($actorRole === 'moderator') {
+        return $targetRole === 'member';
+    }
+    return false;
+}
+
+function isUserBannedFromClub(PDO $conn, int $clubId, int $userId): bool {
+    $stmt = $conn->prepare("SELECT 1 FROM clubBans WHERE clubId = ? AND userId = ? LIMIT 1");
+    $stmt->execute([$clubId, $userId]);
+    return (bool) $stmt->fetchColumn();
+}
+
+function getActiveTimeout(PDO $conn, int $clubId, int $userId): ?array {
+    $stmt = $conn->prepare("
+        SELECT timedOutUntil, timeoutReason, TIMESTAMPDIFF(SECOND, NOW(), timedOutUntil) AS remainingSeconds
+        FROM clubMembers
+        WHERE clubId = ? AND userId = ? AND timedOutUntil IS NOT NULL AND timedOutUntil > NOW()
+        LIMIT 1
+    ");
+    $stmt->execute([$clubId, $userId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+    if (!$row || (int) $row['remainingSeconds'] <= 0) {
+        return null;
+    }
+    $rem = (int) $row['remainingSeconds'];
+    return [
+        'timedOutUntil'    => $row['timedOutUntil'],
+        'reason'           => trim((string) ($row['timeoutReason'] ?? '')),
+        'remainingSeconds' => $rem,
+        'remainingLabel'   => formatRemainingDuration($rem),
+    ];
+}
+
+function requireNotTimedOut(PDO $conn, int $clubId, int $userId): void {
+    $to = getActiveTimeout($conn, $clubId, $userId);
+    if ($to) {
+        $reasonPart = $to['reason'] !== '' ? " Reason: {$to['reason']}." : '';
+        jsonResponse([
+            'ok' => false,
+            'error' => "You are currently in a time out in this club ({$to['remainingLabel']} remaining).{$reasonPart} Posting, commenting, voting, and creating events are restricted until your time out ends.",
+        ], 403);
+    }
+}
+
 function buildBootstrap(PDO $conn): array {
     $user = fetchCurrentUser($conn);
     if (!$user) {
@@ -229,6 +586,7 @@ function buildBootstrap(PDO $conn): array {
             'authenticated' => false,
             'user' => null,
             'activeClub' => null,
+            'activeTimeout' => null,
             'userClubs' => [],
             'unreadNotifications' => 0,
             'isLocalhost' => isLocalhostRequest(),
@@ -237,6 +595,7 @@ function buildBootstrap(PDO $conn): array {
 
     $userClubs = getUserClubs($conn, $user['idUsers']);
     $activeClub = getActiveClub($conn, $user['idUsers']);
+    $activeTimeout = $activeClub ? getActiveTimeout($conn, (int) $activeClub['clubId'], $user['idUsers']) : null;
 
     $notiStmt = $conn->prepare("SELECT COUNT(*) FROM notifications WHERE notiRecever = ? AND notiStatus = 1");
     $notiStmt->execute([$user['uidUsers']]);
@@ -247,6 +606,7 @@ function buildBootstrap(PDO $conn): array {
         'authenticated' => true,
         'user' => $user,
         'activeClub' => $activeClub,
+        'activeTimeout' => $activeTimeout,
         'userClubs' => $userClubs,
         'unreadNotifications' => $unread,
         'isLocalhost' => isLocalhostRequest(),
@@ -457,7 +817,7 @@ function enrichStreamPosts(PDO $conn, array $posts, array $user): array {
                         'bookId' => (int) $o['bookId'],
                         'bookTitle' => $o['bookTitle'],
                         'bookAuthor' => $o['bookAuthor'],
-                        'coverArtURL' => $o['coverArtURL'] ?: 'img/books.jpg',
+                        'coverArtURL' => $o['coverArtURL'] ?: 'img/book-placeholder.svg',
                         'voteCount' => (int) $o['voteCount'],
                     ];
                 }, $pollOptStmt->fetchAll(PDO::FETCH_ASSOC));
@@ -537,7 +897,7 @@ function closePollAndSelectWinner(PDO $conn, array $club, int $pollId): ?array {
         $conn->prepare("UPDATE bookPolls SET status = 'closed', winnerBookId = ? WHERE pollId = ?")
             ->execute([$winnerBookId, $pollId]);
 
-        $coverUrl = $winner['coverArtURL'] ?: 'img/books.jpg';
+        $coverUrl = $winner['coverArtURL'] ?: 'img/book-placeholder.svg';
         createAutomatedPost(
             $conn,
             $clubId,
@@ -739,6 +1099,10 @@ try {
                 $myRequests[(int) $r['clubId']] = $r['status'];
             }
 
+            $banStmt = $conn->prepare("SELECT clubId FROM clubBans WHERE userId = ?");
+            $banStmt->execute([$user['idUsers']]);
+            $myBans = array_map('intval', $banStmt->fetchAll(PDO::FETCH_COLUMN));
+
             $all = $conn->query("
                 SELECT c.clubId, c.clubName, c.clubSlug, c.clubDescription, c.isPrivate, c.discordInviteUrl, c.clubIcon,
                        (SELECT COUNT(*) FROM clubMembers cm WHERE cm.clubId = c.clubId) AS memberCount
@@ -754,6 +1118,7 @@ try {
                     $c['isPrivate'] = (int) $c['isPrivate'];
                     $c['memberCount'] = (int) $c['memberCount'];
                     $c['requestStatus'] = $myRequests[$cid] ?? null;
+                    $c['isBanned'] = in_array($cid, $myBans, true);
                     $discover[] = $c;
                 }
             }
@@ -843,6 +1208,9 @@ try {
             if (!$club) {
                 jsonResponse(['ok' => false, 'error' => 'Club not found.'], 404);
             }
+            if (isUserBannedFromClub($conn, $clubId, $user['idUsers'])) {
+                jsonResponse(['ok' => false, 'error' => 'You are banned from this club.'], 403);
+            }
             if ((int) $club['isPrivate'] === 1) {
                 jsonResponse(['ok' => false, 'error' => 'This club is private. Use an invite code or request to join.'], 403);
             }
@@ -886,6 +1254,9 @@ try {
                 jsonResponse(['ok' => false, 'error' => 'Invalid invite code.'], 404);
             }
             $clubId = (int) $club['clubId'];
+            if (isUserBannedFromClub($conn, $clubId, $user['idUsers'])) {
+                jsonResponse(['ok' => false, 'error' => 'You are banned from this club.'], 403);
+            }
             $insMem = $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')");
             $insMem->execute([$clubId, $user['idUsers']]);
             $conn->prepare("DELETE FROM clubJoinRequests WHERE clubId = ? AND userId = ?")
@@ -924,6 +1295,9 @@ try {
             if (!$stmt->fetch()) {
                 jsonResponse(['ok' => false, 'error' => 'Club not found.'], 404);
             }
+            if (isUserBannedFromClub($conn, $clubId, $user['idUsers'])) {
+                jsonResponse(['ok' => false, 'error' => 'You are banned from this club.'], 403);
+            }
             $conn->prepare("
                 INSERT INTO clubJoinRequests (clubId, userId, status)
                 VALUES (?, ?, 'pending')
@@ -949,6 +1323,9 @@ try {
                 jsonResponse(['ok' => false, 'error' => 'Not authorized.'], 403);
             }
             if ($decision === 'approve') {
+                if (isUserBannedFromClub($conn, $clubId, (int) $req['userId'])) {
+                    jsonResponse(['ok' => false, 'error' => 'This user is banned from the club. Unban them first before approving.'], 400);
+                }
                 $insMem = $conn->prepare("INSERT IGNORE INTO clubMembers (clubId, userId, role) VALUES (?, ?, 'member')");
                 $insMem->execute([$clubId, (int) $req['userId']]);
                 $conn->prepare("UPDATE clubJoinRequests SET status = 'approved' WHERE requestId = ?")
@@ -1061,8 +1438,9 @@ try {
                 $conn->prepare("DELETE FROM discussionReplies WHERE threadId IN (SELECT threadId FROM discussionThreads WHERE clubId = ?)")->execute([$clubId]);
                 $conn->prepare("DELETE FROM discussionThreads WHERE clubId = ?")->execute([$clubId]);
 
-                // Club Requests, Members, and Club record
+                // Club Requests, Bans, Members, and Club record
                 $conn->prepare("DELETE FROM clubJoinRequests WHERE clubId = ?")->execute([$clubId]);
+                $conn->prepare("DELETE FROM clubBans WHERE clubId = ?")->execute([$clubId]);
                 $conn->prepare("DELETE FROM clubMembers WHERE clubId = ?")->execute([$clubId]);
                 $conn->prepare("DELETE FROM clubs WHERE clubId = ?")->execute([$clubId]);
 
@@ -1084,23 +1462,35 @@ try {
             $clubId = (int) $club['clubId'];
             $isAdmin = isClubAdmin($conn, $user['idUsers'], $clubId);
             $isStaff = isClubStaff($conn, $user['idUsers'], $clubId);
+            $actorRole = getClubRole($conn, $user['idUsers'], $clubId) ?: 'member';
 
             $memStmt = $conn->prepare("
-                SELECT u.idUsers, u.uidUsers, u.firstName, u.lastName, u.displayPreference, u.profilepic, u.lastLogin, cm.role, cm.joinedAt
+                SELECT u.idUsers, u.uidUsers, u.firstName, u.lastName, u.displayPreference, u.profilepic, u.lastLogin,
+                       cm.role, cm.joinedAt, cm.timedOutUntil, cm.timeoutReason,
+                       TIMESTAMPDIFF(SECOND, NOW(), cm.timedOutUntil) AS timeoutRemainingSeconds
                 FROM users u
                 INNER JOIN clubMembers cm ON u.idUsers = cm.userId
                 WHERE cm.clubId = ? AND u.active = 1
                 ORDER BY CASE cm.role WHEN 'admin' THEN 1 WHEN 'moderator' THEN 2 ELSE 3 END, u.uidUsers ASC
             ");
             $memStmt->execute([$clubId]);
-            $members = array_map(function ($m) {
-                $m['idUsers'] = (int) $m['idUsers'];
+            $members = array_map(function ($m) use ($user, $actorRole) {
+                $uid = (int) $m['idUsers'];
+                $rem = $m['timedOutUntil'] !== null ? (int) ($m['timeoutRemainingSeconds'] ?? 0) : 0;
+                $isTimedOut = ($rem > 0);
+                $m['idUsers'] = $uid;
                 $m['displayName'] = formatDisplayName($m);
                 $m['profilepic'] = normalizeAvatar($m['profilepic']);
+                $m['isTimedOut'] = $isTimedOut;
+                $m['timeoutRemainingSeconds'] = $isTimedOut ? $rem : 0;
+                $m['timeoutRemainingLabel'] = $isTimedOut ? formatRemainingDuration($rem) : '';
+                $m['timeoutReason'] = $isTimedOut ? trim((string) ($m['timeoutReason'] ?? '')) : '';
+                $m['canModerate'] = ($uid !== $user['idUsers']) && canModerateTarget($actorRole, (string) $m['role']);
                 return $m;
             }, $memStmt->fetchAll(PDO::FETCH_ASSOC));
 
             $pendingRequests = [];
+            $bannedMembers = [];
             if ($isStaff) {
                 $reqStmt = $conn->prepare("
                     SELECT r.requestId, r.createdAt, u.uidUsers, u.firstName, u.lastName, u.displayPreference, u.profilepic
@@ -1115,6 +1505,35 @@ try {
                     $r['profilepic'] = normalizeAvatar($r['profilepic']);
                     return $r;
                 }, $reqStmt->fetchAll(PDO::FETCH_ASSOC));
+
+                $banStmt = $conn->prepare("
+                    SELECT b.banId, b.userId, b.reason, b.createdAt,
+                           u.uidUsers, u.firstName, u.lastName, u.displayPreference, u.profilepic,
+                           bu.uidUsers AS bannedByUid, bu.firstName AS bannedByFirst, bu.lastName AS bannedByLast, bu.displayPreference AS bannedByPref
+                    FROM clubBans b
+                    INNER JOIN users u ON b.userId = u.idUsers
+                    LEFT JOIN users bu ON b.bannedBy = bu.idUsers
+                    WHERE b.clubId = ?
+                    ORDER BY b.createdAt DESC
+                ");
+                $banStmt->execute([$clubId]);
+                $bannedMembers = array_map(function ($b) {
+                    return [
+                        'banId'        => (int) $b['banId'],
+                        'userId'       => (int) $b['userId'],
+                        'uidUsers'     => $b['uidUsers'],
+                        'displayName'  => formatDisplayName($b),
+                        'profilepic'   => normalizeAvatar($b['profilepic']),
+                        'reason'       => trim((string) ($b['reason'] ?? '')),
+                        'createdAt'    => $b['createdAt'],
+                        'bannedByName' => $b['bannedByUid'] ? formatDisplayName([
+                            'uidUsers'          => $b['bannedByUid'],
+                            'firstName'         => $b['bannedByFirst'] ?? '',
+                            'lastName'          => $b['bannedByLast'] ?? '',
+                            'displayPreference' => $b['bannedByPref'] ?? 'username',
+                        ]) : 'Staff',
+                    ];
+                }, $banStmt->fetchAll(PDO::FETCH_ASSOC));
             }
 
             $bookCount = (int) $conn->query("SELECT COUNT(*) FROM books WHERE clubId = $clubId")->fetchColumn();
@@ -1137,8 +1556,10 @@ try {
                 'hasWebhook' => $hasWebhook,
                 'discordSettings' => $discordSettings,
                 'currentUserId' => $user['idUsers'],
+                'activeTimeout' => getActiveTimeout($conn, $clubId, $user['idUsers']),
                 'members' => $members,
                 'pendingRequests' => $pendingRequests,
+                'bannedMembers' => $bannedMembers,
                 'stats' => [
                     'members' => count($members),
                     'books' => $bookCount,
@@ -1182,6 +1603,234 @@ try {
                 ->execute([$newRole, $clubId, $targetUserId]);
 
             jsonResponse(['ok' => true, 'role' => $newRole]);
+        }
+
+        case 'club_member_remove': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            if (!isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins or moderators can remove members.'], 403);
+            }
+            $actorRole = getClubRole($conn, $user['idUsers'], $clubId) ?: 'member';
+            $body = getJsonBody();
+            $targetUserId = (int) ($body['userId'] ?? 0);
+            if ($targetUserId === $user['idUsers']) {
+                jsonResponse(['ok' => false, 'error' => 'You cannot remove yourself.'], 400);
+            }
+
+            $tStmt = $conn->prepare("
+                SELECT cm.role, u.uidUsers, u.firstName, u.lastName, u.displayPreference
+                FROM clubMembers cm
+                INNER JOIN users u ON cm.userId = u.idUsers
+                WHERE cm.clubId = ? AND cm.userId = ?
+            ");
+            $tStmt->execute([$clubId, $targetUserId]);
+            $target = $tStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$target) {
+                jsonResponse(['ok' => false, 'error' => 'Member not found in this club.'], 404);
+            }
+            if (!canModerateTarget($actorRole, (string) $target['role'])) {
+                jsonResponse(['ok' => false, 'error' => 'You do not have permission to remove this member.'], 403);
+            }
+
+            $conn->prepare("DELETE FROM clubMembers WHERE clubId = ? AND userId = ?")
+                ->execute([$clubId, $targetUserId]);
+
+            $hash = bin2hex(random_bytes(8));
+            $conn->prepare("
+                INSERT INTO notifications (notiUser, notiRecever, notiMessage, notiAction, notiStatus, notiHash)
+                VALUES (?, ?, ?, '#/clubs', 1, ?)
+            ")->execute([$user['uidUsers'], $target['uidUsers'], " removed you from {$club['clubName']}.", $hash]);
+
+            jsonResponse(['ok' => true, 'message' => formatDisplayName($target) . ' was removed from the club.']);
+        }
+
+        case 'club_member_ban': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            if (!isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins or moderators can ban members.'], 403);
+            }
+            $actorRole = getClubRole($conn, $user['idUsers'], $clubId) ?: 'member';
+            $body = getJsonBody();
+            $targetUserId = (int) ($body['userId'] ?? 0);
+            $reason = substr(trim((string) ($body['reason'] ?? '')), 0, 255);
+            if ($targetUserId === $user['idUsers']) {
+                jsonResponse(['ok' => false, 'error' => 'You cannot ban yourself.'], 400);
+            }
+
+            $tStmt = $conn->prepare("
+                SELECT u.idUsers, u.uidUsers, u.firstName, u.lastName, u.displayPreference, cm.role
+                FROM users u
+                LEFT JOIN clubMembers cm ON cm.userId = u.idUsers AND cm.clubId = ?
+                WHERE u.idUsers = ?
+            ");
+            $tStmt->execute([$clubId, $targetUserId]);
+            $target = $tStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$target) {
+                jsonResponse(['ok' => false, 'error' => 'User not found.'], 404);
+            }
+            $targetRole = $target['role'] ? (string) $target['role'] : 'member';
+            if (!canModerateTarget($actorRole, $targetRole)) {
+                jsonResponse(['ok' => false, 'error' => 'You do not have permission to ban this member.'], 403);
+            }
+
+            $conn->prepare("
+                INSERT INTO clubBans (clubId, userId, bannedBy, reason)
+                VALUES (?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE bannedBy = VALUES(bannedBy), reason = VALUES(reason), createdAt = CURRENT_TIMESTAMP
+            ")->execute([$clubId, $targetUserId, $user['idUsers'], $reason]);
+
+            $conn->prepare("DELETE FROM clubMembers WHERE clubId = ? AND userId = ?")
+                ->execute([$clubId, $targetUserId]);
+            $conn->prepare("DELETE FROM clubJoinRequests WHERE clubId = ? AND userId = ?")
+                ->execute([$clubId, $targetUserId]);
+
+            $hash = bin2hex(random_bytes(8));
+            $msg = " banned you from {$club['clubName']}" . ($reason !== '' ? " (Reason: {$reason})." : '.');
+            $conn->prepare("
+                INSERT INTO notifications (notiUser, notiRecever, notiMessage, notiAction, notiStatus, notiHash)
+                VALUES (?, ?, ?, '#/clubs', 1, ?)
+            ")->execute([$user['uidUsers'], $target['uidUsers'], $msg, $hash]);
+
+            jsonResponse(['ok' => true, 'message' => formatDisplayName($target) . ' has been banned from the club.']);
+        }
+
+        case 'club_member_unban': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            if (!isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins or moderators can unban users.'], 403);
+            }
+            $body = getJsonBody();
+            $targetUserId = (int) ($body['userId'] ?? 0);
+
+            $uStmt = $conn->prepare("SELECT uidUsers, firstName, lastName, displayPreference FROM users WHERE idUsers = ?");
+            $uStmt->execute([$targetUserId]);
+            $target = $uStmt->fetch(PDO::FETCH_ASSOC);
+
+            $del = $conn->prepare("DELETE FROM clubBans WHERE clubId = ? AND userId = ?");
+            $del->execute([$clubId, $targetUserId]);
+
+            if ($target && $del->rowCount() > 0) {
+                $hash = bin2hex(random_bytes(8));
+                $conn->prepare("
+                    INSERT INTO notifications (notiUser, notiRecever, notiMessage, notiAction, notiStatus, notiHash)
+                    VALUES (?, ?, ?, '#/clubs', 1, ?)
+                ")->execute([$user['uidUsers'], $target['uidUsers'], " lifted your ban from {$club['clubName']}.", $hash]);
+            }
+
+            jsonResponse(['ok' => true, 'message' => ($target ? formatDisplayName($target) : 'User') . ' has been unbanned.']);
+        }
+
+        case 'club_member_timeout': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            if (!isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins or moderators can time out members.'], 403);
+            }
+            $actorRole = getClubRole($conn, $user['idUsers'], $clubId) ?: 'member';
+            $body = getJsonBody();
+            $targetUserId = (int) ($body['userId'] ?? 0);
+            $durationValue = (int) ($body['durationValue'] ?? 0);
+            $durationUnit = trim((string) ($body['durationUnit'] ?? 'minutes'));
+            $reason = substr(trim((string) ($body['reason'] ?? '')), 0, 255);
+
+            if ($targetUserId === $user['idUsers']) {
+                jsonResponse(['ok' => false, 'error' => 'You cannot time out yourself.'], 400);
+            }
+
+            $multiplier = match ($durationUnit) {
+                'minutes' => 60,
+                'hours'   => 3600,
+                'days'    => 86400,
+                default   => 0,
+            };
+            $durationSeconds = $durationValue * $multiplier;
+            if ($multiplier === 0 || $durationSeconds < 60 || $durationSeconds > 365 * 86400) {
+                jsonResponse(['ok' => false, 'error' => 'Time out duration must be between 1 minute and 365 days.'], 400);
+            }
+
+            $tStmt = $conn->prepare("
+                SELECT cm.role, u.uidUsers, u.firstName, u.lastName, u.displayPreference
+                FROM clubMembers cm
+                INNER JOIN users u ON cm.userId = u.idUsers
+                WHERE cm.clubId = ? AND cm.userId = ?
+            ");
+            $tStmt->execute([$clubId, $targetUserId]);
+            $target = $tStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$target) {
+                jsonResponse(['ok' => false, 'error' => 'Member not found in this club.'], 404);
+            }
+            if (!canModerateTarget($actorRole, (string) $target['role'])) {
+                jsonResponse(['ok' => false, 'error' => 'You do not have permission to time out this member.'], 403);
+            }
+
+            $conn->prepare("
+                UPDATE clubMembers
+                SET timedOutUntil = DATE_ADD(NOW(), INTERVAL ? SECOND),
+                    timeoutReason = ?,
+                    timedOutBy = ?
+                WHERE clubId = ? AND userId = ?
+            ")->execute([$durationSeconds, $reason, $user['idUsers'], $clubId, $targetUserId]);
+
+            $unitSingular = $durationValue === 1 ? rtrim($durationUnit, 's') : $durationUnit;
+            $hash = bin2hex(random_bytes(8));
+            $msg = " placed you in a time out in {$club['clubName']} for {$durationValue} {$unitSingular}" . ($reason !== '' ? " (Reason: {$reason})." : '.');
+            $conn->prepare("
+                INSERT INTO notifications (notiUser, notiRecever, notiMessage, notiAction, notiStatus, notiHash)
+                VALUES (?, ?, ?, '#/stream', 1, ?)
+            ")->execute([$user['uidUsers'], $target['uidUsers'], $msg, $hash]);
+
+            jsonResponse([
+                'ok' => true,
+                'message' => formatDisplayName($target) . " timed out for {$durationValue} {$unitSingular}.",
+            ]);
+        }
+
+        case 'club_member_clear_timeout': {
+            $user = requireAuth($conn);
+            $club = requireActiveClub($conn, $user);
+            $clubId = (int) $club['clubId'];
+            if (!isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins or moderators can lift a time out.'], 403);
+            }
+            $actorRole = getClubRole($conn, $user['idUsers'], $clubId) ?: 'member';
+            $body = getJsonBody();
+            $targetUserId = (int) ($body['userId'] ?? 0);
+
+            $tStmt = $conn->prepare("
+                SELECT cm.role, u.uidUsers, u.firstName, u.lastName, u.displayPreference
+                FROM clubMembers cm
+                INNER JOIN users u ON cm.userId = u.idUsers
+                WHERE cm.clubId = ? AND cm.userId = ?
+            ");
+            $tStmt->execute([$clubId, $targetUserId]);
+            $target = $tStmt->fetch(PDO::FETCH_ASSOC);
+            if (!$target) {
+                jsonResponse(['ok' => false, 'error' => 'Member not found in this club.'], 404);
+            }
+            if ($targetUserId !== $user['idUsers'] && !canModerateTarget($actorRole, (string) $target['role'])) {
+                jsonResponse(['ok' => false, 'error' => 'You do not have permission to lift this member\'s time out.'], 403);
+            }
+
+            $conn->prepare("
+                UPDATE clubMembers
+                SET timedOutUntil = NULL, timeoutReason = '', timedOutBy = NULL
+                WHERE clubId = ? AND userId = ?
+            ")->execute([$clubId, $targetUserId]);
+
+            $hash = bin2hex(random_bytes(8));
+            $conn->prepare("
+                INSERT INTO notifications (notiUser, notiRecever, notiMessage, notiAction, notiStatus, notiHash)
+                VALUES (?, ?, ?, '#/stream', 1, ?)
+            ")->execute([$user['uidUsers'], $target['uidUsers'], " lifted your time out in {$club['clubName']}.", $hash]);
+
+            jsonResponse(['ok' => true, 'message' => 'Time out lifted for ' . formatDisplayName($target) . '.']);
         }
 
         case 'club_update': {
@@ -1381,10 +2030,16 @@ try {
             $curStmt = $conn->prepare("SELECT * FROM books WHERE clubId = ? AND readingStatus = 1 LIMIT 1");
             $curStmt->execute([$clubId]);
             $currentlyReading = $curStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            if ($currentlyReading) {
+                $currentlyReading['coverArtURL'] = normalizeBookCover($currentlyReading['coverArtURL'] ?? '');
+            }
 
             $nextStmt = $conn->prepare("SELECT * FROM books WHERE clubId = ? AND readingStatus = 2 ORDER BY bookId ASC LIMIT 1");
             $nextStmt->execute([$clubId]);
             $readingNext = $nextStmt->fetch(PDO::FETCH_ASSOC) ?: null;
+            if ($readingNext) {
+                $readingNext['coverArtURL'] = normalizeBookCover($readingNext['coverArtURL'] ?? '');
+            }
 
             $nextEvtStmt = $conn->prepare("
                 SELECT * FROM clubEvents
@@ -1398,6 +2053,7 @@ try {
             jsonResponse([
                 'ok' => true,
                 'posts' => $posts,
+                'activeTimeout' => getActiveTimeout($conn, $clubId, $user['idUsers']),
                 'currentlyReading' => $currentlyReading,
                 'readingNext' => $readingNext,
                 'nextEvent' => $nextEvent,
@@ -1454,6 +2110,7 @@ try {
         case 'post_create': {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
+            requireNotTimedOut($conn, (int) $club['clubId'], $user['idUsers']);
             $body = getJsonBody();
             $text = trim($body['postText'] ?? '');
 
@@ -1519,6 +2176,12 @@ try {
             $user = requireAuth($conn);
             $body = getJsonBody();
             $postId = (int) ($body['postId'] ?? 0);
+            $pcStmt = $conn->prepare("SELECT clubId FROM posts WHERE postId = ?");
+            $pcStmt->execute([$postId]);
+            $pClubId = (int) $pcStmt->fetchColumn();
+            if ($pClubId > 0) {
+                requireNotTimedOut($conn, $pClubId, $user['idUsers']);
+            }
 
             $chk = $conn->prepare("SELECT likeId FROM postsLikes WHERE postId = ? AND userId = ?");
             $chk->execute([$postId, $user['idUsers']]);
@@ -1556,6 +2219,12 @@ try {
             $commentText = trim($body['commentText'] ?? '');
             if ($commentText === '') {
                 jsonResponse(['ok' => false, 'error' => 'Comment cannot be empty.'], 400);
+            }
+            $pcStmt = $conn->prepare("SELECT clubId FROM posts WHERE postId = ?");
+            $pcStmt->execute([$postId]);
+            $pClubId = (int) $pcStmt->fetchColumn();
+            if ($pClubId > 0) {
+                requireNotTimedOut($conn, $pClubId, $user['idUsers']);
             }
             $conn->prepare("INSERT INTO postComments (postId, uidUsers, commentText) VALUES (?, ?, ?)")
                 ->execute([$postId, $user['uidUsers'], $commentText]);
@@ -1601,6 +2270,7 @@ try {
             foreach ($all as $b) {
                 $b['bookId'] = (int) $b['bookId'];
                 $b['readingStatus'] = (int) $b['readingStatus'];
+                $b['coverArtURL'] = normalizeBookCover($b['coverArtURL'] ?? '');
                 $b['avgRating'] = $b['avgRating'] !== null ? (float) $b['avgRating'] : 0;
                 $b['isSuggester'] = ($b['chosenBy'] === $user['uidUsers']);
                 $b['suggestedByName'] = formatDisplayName([
@@ -1648,7 +2318,7 @@ try {
                         'bookId' => (int) $o['bookId'],
                         'bookTitle' => $o['bookTitle'],
                         'bookAuthor' => $o['bookAuthor'],
-                        'coverArtURL' => $o['coverArtURL'] ?: 'img/books.jpg',
+                        'coverArtURL' => $o['coverArtURL'] ?: 'img/book-placeholder.svg',
                         'suggestedByName' => formatDisplayName([
                             'uidUsers' => $o['chosenBy'],
                             'firstName' => $o['firstName'] ?? '',
@@ -1694,6 +2364,7 @@ try {
             jsonResponse([
                 'ok' => true,
                 'isAdmin' => $isAdmin,
+                'activeTimeout' => getActiveTimeout($conn, $clubId, $user['idUsers']),
                 'currentlyReading' => $currentlyReading,
                 'queue' => $queue,
                 'suggestions' => $suggestions,
@@ -1804,17 +2475,74 @@ try {
             jsonResponse(['ok' => true, 'description' => $desc]);
         }
 
+        case 'book_fetch_link': {
+            requireAuth($conn);
+            $body = getJsonBody();
+            $rawUrl = trim((string) ($body['url'] ?? ''));
+            $normalizedUrl = normalizeHttpUrl($rawUrl);
+            if ($normalizedUrl === '') {
+                jsonResponse(['ok' => false, 'error' => 'Please enter a valid web link (starting with https://).'], 400);
+            }
+
+            $platformInfo = detectOnlineWorkPlatform($normalizedUrl);
+
+            // For AO3 works, request with view_adult=true so adult-gated fics still return metadata
+            $fetchUrl = $normalizedUrl;
+            if ($platformInfo['platform'] === 'ao3' && str_contains($fetchUrl, '/works/') && !str_contains($fetchUrl, 'view_adult=')) {
+                $fetchUrl .= (str_contains($fetchUrl, '?') ? '&' : '?') . 'view_adult=true';
+            }
+
+            $html = fetchExternalHtml($fetchUrl);
+            if ($html === null) {
+                jsonResponse([
+                    'ok' => true,
+                    'fetched' => false,
+                    'readUrl' => $normalizedUrl,
+                    'platform' => $platformInfo['platform'],
+                    'platformLabel' => $platformInfo['label'],
+                    'workType' => $platformInfo['workType'],
+                    'title' => '',
+                    'author' => '',
+                    'description' => '',
+                    'coverUrl' => '',
+                    'warning' => "Couldn't auto-pull details from {$platformInfo['label']} (the site may block automated requests). Your link is saved — fill in the title and author below!",
+                ]);
+            }
+
+            $meta = extractOnlineWorkMetadata($html, $normalizedUrl, $platformInfo);
+            $gotAny = ($meta['title'] !== '' || $meta['author'] !== '' || $meta['description'] !== '' || $meta['coverUrl'] !== '');
+
+            jsonResponse([
+                'ok' => true,
+                'fetched' => $gotAny,
+                'readUrl' => $normalizedUrl,
+                'platform' => $platformInfo['platform'],
+                'platformLabel' => $platformInfo['label'],
+                'workType' => $platformInfo['workType'],
+                'title' => $meta['title'],
+                'author' => $meta['author'],
+                'description' => $meta['description'],
+                'coverUrl' => $meta['coverUrl'],
+                'warning' => $gotAny ? '' : "Page loaded, but details couldn't be detected automatically. Fill in the title and author below!",
+            ]);
+        }
+
         case 'book_add': {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
+            requireNotTimedOut($conn, (int) $club['clubId'], $user['idUsers']);
             $title = trim($_POST['bookTitle'] ?? '');
             $author = trim($_POST['bookAuthor'] ?? '');
             $description = trim($_POST['bookDescription'] ?? '');
-            $whereToBuy = trim($_POST['whereToBuy'] ?? '');
+            $whereToBuy = normalizeHttpUrl((string) ($_POST['whereToBuy'] ?? ''));
             $remoteCover = trim($_POST['coverArtUrl'] ?? '');
+            $workType = trim((string) ($_POST['workType'] ?? 'book'));
+            if (!in_array($workType, ['book', 'fanfic', 'webtoon', 'webnovel', 'online'], true)) {
+                $workType = 'book';
+            }
 
             if ($title === '' || $author === '') {
-                jsonResponse(['ok' => false, 'error' => 'Book title and author are required.'], 400);
+                jsonResponse(['ok' => false, 'error' => 'Title and author/creator are required.'], 400);
             }
 
             $validRemoteCover = null;
@@ -1825,19 +2553,28 @@ try {
                 }
             }
 
-            $coverUrl = handleImageUpload('coverArt') ?? $validRemoteCover ?? 'img/books.jpg';
+            $coverUrl = handleImageUpload('coverArt') ?? $validRemoteCover ?? 'img/book-placeholder.svg';
 
             // New book suggestions enter the Voting / Suggestions section (readingStatus = 3)
             $ins = $conn->prepare("
-                INSERT INTO books (clubId, bookTitle, bookAuthor, chosenBy, coverArtURL, chapter, pageNumber, customGoal, readingStatus, groupPicture, whereToBuy, bookDescription)
-                VALUES (?, ?, ?, ?, ?, '', 0, 'Set Goal', 3, '', ?, ?)
+                INSERT INTO books (clubId, bookTitle, bookAuthor, chosenBy, coverArtURL, chapter, pageNumber, customGoal, readingStatus, groupPicture, whereToBuy, workType, bookDescription)
+                VALUES (?, ?, ?, ?, ?, '', 0, 'Set Goal', 3, '', ?, ?, ?)
             ");
-            $ins->execute([(int) $club['clubId'], $title, $author, $user['uidUsers'], $coverUrl, $whereToBuy, $description]);
+            $ins->execute([(int) $club['clubId'], $title, $author, $user['uidUsers'], $coverUrl, $whereToBuy, $workType, $description]);
             $newBookId = (int) $conn->lastInsertId();
 
+            $typeLabels = [
+                'book'     => 'Book',
+                'fanfic'   => 'Fan Fiction',
+                'webtoon'  => 'Webtoon / Comic',
+                'webnovel' => 'Web Novel',
+                'online'   => 'Online Work',
+            ];
+            $typeLabel = $typeLabels[$workType] ?? 'Book';
+
             sendClubDiscordEmbed($club, 'onBookSuggested', [
-                'title'       => '📚 New Book Nominated for Voting!',
-                'description' => "**{$title}** has been suggested for the next book vote.",
+                'title'       => "📚 New {$typeLabel} Nominated for Voting!",
+                'description' => "**{$title}** has been suggested for the next club vote." . ($whereToBuy !== '' ? "\n[Read / Info]({$whereToBuy})" : ''),
                 'color'       => 0x1eadf0,
                 'thumbnail'   => ['url' => $coverUrl],
                 'fields'      => [
@@ -1853,6 +2590,7 @@ try {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
             $clubId = (int) $club['clubId'];
+            $isStaff = isClubStaff($conn, $user['idUsers'], $clubId);
             $body = getJsonBody();
             $bookId = (int) ($body['bookId'] ?? 0);
 
@@ -1862,22 +2600,38 @@ try {
             if (!$bk || (int) $bk['readingStatus'] !== 3) {
                 jsonResponse(['ok' => false, 'error' => 'Suggestion not found.'], 404);
             }
-            if ($bk['chosenBy'] !== $user['uidUsers'] && !isClubStaff($conn, $user['idUsers'], $clubId)) {
+            if ($bk['chosenBy'] !== $user['uidUsers'] && !$isStaff) {
                 jsonResponse(['ok' => false, 'error' => 'Not authorized to remove this suggestion.'], 403);
             }
 
-            $inOpenPoll = $conn->prepare("
-                SELECT 1
+            $openPollsStmt = $conn->prepare("
+                SELECT p.pollId
                 FROM bookPollOptions o
                 INNER JOIN bookPolls p ON o.pollId = p.pollId
                 WHERE o.bookId = ? AND p.status = 'open'
-                LIMIT 1
             ");
-            $inOpenPoll->execute([$bookId]);
-            if ($inOpenPoll->fetchColumn()) {
-                jsonResponse(['ok' => false, 'error' => 'Cannot remove a book that is currently in an active vote.'], 400);
+            $openPollsStmt->execute([$bookId]);
+            $openPollIds = array_map('intval', $openPollsStmt->fetchAll(PDO::FETCH_COLUMN));
+
+            if (!empty($openPollIds)) {
+                if (!$isStaff) {
+                    jsonResponse(['ok' => false, 'error' => 'Cannot remove a book that is currently in an active vote.'], 400);
+                }
+                // Moderators and admins can remove books from the voting queue at any time
+                $conn->prepare("DELETE FROM bookPollVotes WHERE bookId = ?")->execute([$bookId]);
+                $conn->prepare("DELETE FROM bookPollOptions WHERE bookId = ?")->execute([$bookId]);
+                $remOptStmt = $conn->prepare("SELECT COUNT(*) FROM bookPollOptions WHERE pollId = ?");
+                $closeEmptyStmt = $conn->prepare("UPDATE bookPolls SET status = 'closed' WHERE pollId = ?");
+                foreach ($openPollIds as $pid) {
+                    $remOptStmt->execute([$pid]);
+                    if ((int) $remOptStmt->fetchColumn() === 0) {
+                        $closeEmptyStmt->execute([$pid]);
+                    }
+                }
             }
 
+            $conn->prepare("DELETE FROM booksComments WHERE bookId = ?")->execute([$bookId]);
+            $conn->prepare("DELETE FROM bookRatings WHERE bookId = ?")->execute([$bookId]);
             $conn->prepare("DELETE FROM books WHERE bookId = ? AND clubId = ?")->execute([$bookId, $clubId]);
             jsonResponse(['ok' => true]);
         }
@@ -1887,6 +2641,10 @@ try {
             $club = requireActiveClub($conn, $user);
             finalizeExpiredPolls($conn, $club);
             $clubId = (int) $club['clubId'];
+            if (!isClubStaff($conn, $user['idUsers'], $clubId)) {
+                jsonResponse(['ok' => false, 'error' => 'Only club admins or moderators can initiate a voting period.'], 403);
+            }
+            requireNotTimedOut($conn, $clubId, $user['idUsers']);
             $body = getJsonBody();
 
             // Check if an open poll already exists
@@ -2005,6 +2763,7 @@ try {
             if (!$memChk->fetchColumn()) {
                 jsonResponse(['ok' => false, 'error' => 'You must be a member of this club to vote.'], 403);
             }
+            requireNotTimedOut($conn, $clubId, $user['idUsers']);
 
             finalizeExpiredPolls($conn, $pollClub);
 
@@ -2068,7 +2827,7 @@ try {
             $bStmt = $conn->prepare("SELECT bookTitle, bookAuthor, coverArtURL FROM books WHERE bookId = ?");
             $bStmt->execute([$bookId]);
             if ($bk = $bStmt->fetch(PDO::FETCH_ASSOC)) {
-                $coverUrl = $bk['coverArtURL'] ?: 'img/books.jpg';
+                $coverUrl = $bk['coverArtURL'] ?: 'img/book-placeholder.svg';
                 createAutomatedPost(
                     $conn,
                     $clubId,
@@ -2129,7 +2888,7 @@ try {
             $bStmt = $conn->prepare("SELECT bookTitle, bookAuthor, coverArtURL FROM books WHERE bookId = ?");
             $bStmt->execute([$bookId]);
             $bk = $bStmt->fetch(PDO::FETCH_ASSOC) ?: [];
-            $coverUrl = !empty($bk['coverArtURL']) ? (string) $bk['coverArtURL'] : 'img/books.jpg';
+            $coverUrl = !empty($bk['coverArtURL']) ? (string) $bk['coverArtURL'] : 'img/book-placeholder.svg';
 
             createAutomatedPost(
                 $conn,
@@ -2176,6 +2935,7 @@ try {
             if (!$book) {
                 jsonResponse(['ok' => false, 'error' => 'Book not found.'], 404);
             }
+            $book['coverArtURL'] = normalizeBookCover($book['coverArtURL'] ?? '');
 
             $avgStmt = $conn->prepare("SELECT ROUND(AVG(rating), 2) FROM bookRatings WHERE bookId = ?");
             $avgStmt->execute([$bookId]);
@@ -2211,6 +2971,12 @@ try {
             $user = requireAuth($conn);
             $body = getJsonBody();
             $bookId = (int) ($body['bookId'] ?? 0);
+            $bcStmt = $conn->prepare("SELECT clubId FROM books WHERE bookId = ?");
+            $bcStmt->execute([$bookId]);
+            $bClubId = (int) $bcStmt->fetchColumn();
+            if ($bClubId > 0) {
+                requireNotTimedOut($conn, $bClubId, $user['idUsers']);
+            }
             $rating = max(1, min(5, (int) ($body['rating'] ?? 0)));
 
             $chk = $conn->prepare("SELECT ratingId FROM bookRatings WHERE bookId = ? AND uidUsers = ?");
@@ -2229,6 +2995,12 @@ try {
             $user = requireAuth($conn);
             $body = getJsonBody();
             $bookId = (int) ($body['bookId'] ?? 0);
+            $bcStmt = $conn->prepare("SELECT clubId FROM books WHERE bookId = ?");
+            $bcStmt->execute([$bookId]);
+            $bClubId = (int) $bcStmt->fetchColumn();
+            if ($bClubId > 0) {
+                requireNotTimedOut($conn, $bClubId, $user['idUsers']);
+            }
             $text = trim($body['commentText'] ?? '');
             $spoiler = !empty($body['spoiler']) ? 1 : 0;
             if ($text === '') {
@@ -2316,6 +3088,7 @@ try {
             jsonResponse([
                 'ok'            => true,
                 'isStaff'       => $isStaff,
+                'activeTimeout' => getActiveTimeout($conn, $clubId, $user['idUsers']),
                 'events'        => $events,
                 'readingGoals'  => $readingGoals,
                 'pollDeadlines' => $pollDeadlines,
@@ -2331,6 +3104,7 @@ try {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
             $clubId = (int) $club['clubId'];
+            requireNotTimedOut($conn, $clubId, $user['idUsers']);
             $body = getJsonBody();
 
             $title = trim((string) ($body['title'] ?? ''));
@@ -2455,6 +3229,7 @@ try {
             if (!$memChk->fetchColumn()) {
                 jsonResponse(['ok' => false, 'error' => 'You must be a member of this club to RSVP.'], 403);
             }
+            requireNotTimedOut($conn, (int) $eventClubId, $user['idUsers']);
 
             $conn->prepare("
                 INSERT INTO clubEventRsvps (eventId, userId, status)
@@ -2527,12 +3302,13 @@ try {
                 return $t;
             }, $stmt->fetchAll(PDO::FETCH_ASSOC));
 
-            jsonResponse(['ok' => true, 'threads' => $threads, 'isStaff' => $isStaff]);
+            jsonResponse(['ok' => true, 'threads' => $threads, 'isStaff' => $isStaff, 'activeTimeout' => getActiveTimeout($conn, $clubId, $user['idUsers'])]);
         }
 
         case 'discussion_create': {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
+            requireNotTimedOut($conn, (int) $club['clubId'], $user['idUsers']);
             $body = getJsonBody();
             $title = trim($body['title'] ?? '');
             $content = trim($body['body'] ?? '');
@@ -2621,6 +3397,7 @@ try {
         case 'discussion_reply': {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
+            requireNotTimedOut($conn, (int) $club['clubId'], $user['idUsers']);
             $body = getJsonBody();
             $threadId = (int) ($body['threadId'] ?? 0);
             $parentReplyId = isset($body['parentReplyId']) && $body['parentReplyId'] !== null && $body['parentReplyId'] !== ''
@@ -2676,6 +3453,7 @@ try {
         case 'discussion_vote': {
             $user = requireAuth($conn);
             $club = requireActiveClub($conn, $user);
+            requireNotTimedOut($conn, (int) $club['clubId'], $user['idUsers']);
             $body = getJsonBody();
             $targetType = ($body['targetType'] ?? '') === 'reply' ? 'reply' : 'thread';
             $targetId = (int) ($body['targetId'] ?? 0);
@@ -2840,7 +3618,7 @@ try {
             $author = trim((string) ($body['author'] ?? ''));
             $infoLink = normalizeHttpUrl((string) ($body['infoLink'] ?? ''));
             $remoteCover = normalizeHttpUrl((string) ($body['coverUrl'] ?? ''));
-            $coverUrl = handleImageUpload('coverFile') ?? ($remoteCover !== '' ? $remoteCover : 'img/books.jpg');
+            $coverUrl = handleImageUpload('coverFile') ?? ($remoteCover !== '' ? $remoteCover : 'img/book-placeholder.svg');
 
             if ($title === '' || $author === '') {
                 jsonResponse(['ok' => false, 'error' => 'Book title and author are required.'], 400);

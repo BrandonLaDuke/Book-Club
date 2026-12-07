@@ -83,8 +83,23 @@ try {
             `clubId` INT NOT NULL,
             `userId` INT NOT NULL,
             `role` VARCHAR(20) NOT NULL DEFAULT 'member',
+            `timedOutUntil` DATETIME NULL DEFAULT NULL,
+            `timeoutReason` VARCHAR(255) NOT NULL DEFAULT '',
+            `timedOutBy` INT NULL DEFAULT NULL,
             `joinedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             UNIQUE KEY `unique_club_user` (`clubId`, `userId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `clubBans` (
+            `banId` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `bannedBy` INT NOT NULL,
+            `reason` VARCHAR(255) NOT NULL DEFAULT '',
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY `unique_club_ban` (`clubId`, `userId`)
         ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
     ");
 
@@ -170,6 +185,7 @@ try {
             `groupPicture` VARCHAR(512) NOT NULL DEFAULT '',
             `groupPhotoPosition` VARCHAR(50) NOT NULL DEFAULT 'center',
             `whereToBuy` VARCHAR(512) NOT NULL DEFAULT '',
+            `workType` VARCHAR(32) NOT NULL DEFAULT 'book',
             `bookDescription` TEXT
         ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
     ");
@@ -335,6 +351,7 @@ try {
     $migrations = [
         ['books', 'clubId', "ALTER TABLE `books` ADD COLUMN `clubId` INT NOT NULL DEFAULT 1 AFTER `bookId`"],
         ['books', 'goalDueDate', "ALTER TABLE `books` ADD COLUMN `goalDueDate` DATE NULL DEFAULT NULL AFTER `customGoal`"],
+        ['books', 'workType', "ALTER TABLE `books` ADD COLUMN `workType` VARCHAR(32) NOT NULL DEFAULT 'book' AFTER `whereToBuy`"],
         ['posts', 'clubId', "ALTER TABLE `posts` ADD COLUMN `clubId` INT NOT NULL DEFAULT 1 AFTER `postId`"],
         ['posts', 'postType', "ALTER TABLE `posts` ADD COLUMN `postType` VARCHAR(32) NOT NULL DEFAULT 'user' AFTER `uidUsers`"],
         ['posts', 'postMeta', "ALTER TABLE `posts` ADD COLUMN `postMeta` TEXT AFTER `postType`"],
@@ -351,6 +368,9 @@ try {
         ['clubs', 'clubIcon', "ALTER TABLE `clubs` ADD COLUMN `clubIcon` VARCHAR(512) NOT NULL DEFAULT '' AFTER `clubBannerUrl`"],
         ['discussionThreads', 'flair', "ALTER TABLE `discussionThreads` ADD COLUMN `flair` VARCHAR(60) NOT NULL DEFAULT '' AFTER `title`"],
         ['discussionReplies', 'parentReplyId', "ALTER TABLE `discussionReplies` ADD COLUMN `parentReplyId` INT NULL DEFAULT NULL AFTER `threadId`"],
+        ['clubMembers', 'timedOutUntil', "ALTER TABLE `clubMembers` ADD COLUMN `timedOutUntil` DATETIME NULL DEFAULT NULL AFTER `role`"],
+        ['clubMembers', 'timeoutReason', "ALTER TABLE `clubMembers` ADD COLUMN `timeoutReason` VARCHAR(255) NOT NULL DEFAULT '' AFTER `timedOutUntil`"],
+        ['clubMembers', 'timedOutBy', "ALTER TABLE `clubMembers` ADD COLUMN `timedOutBy` INT NULL DEFAULT NULL AFTER `timeoutReason`"],
     ];
 
     $colCheck = $conn->prepare("
