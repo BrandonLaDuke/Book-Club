@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spineless Bound — Discord Activity</title>
+  <link rel="shortcut icon" href="icons/sb-128.png?v=3">
+  <style>
+    :root {
+      --bg: #0f1218;
+      --surface: #171c25;
+      --border: rgba(255, 255, 255, 0.1);
+      --text: #f3f6fb;
+      --text-muted: #98a2b3;
+      --gradient: linear-gradient(135deg, #1eadf0 0%, #0afb60 100%);
+    }
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      overflow: hidden;
+    }
+    .activity-shell {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    .activity-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+    .activity-brand {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 800;
+      font-size: 0.94rem;
+    }
+    .activity-brand img {
+      width: 26px;
+      height: 26px;
+      object-fit: contain;
+    }
+    .activity-nav {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .activity-nav button {
+      background: rgba(255, 255, 255, 0.06);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 999px;
+      padding: 5px 12px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .activity-nav button:hover,
+    .activity-nav button.active {
+      background: var(--gradient);
+      color: #071216;
+      border-color: transparent;
+    }
+    .activity-status {
+      font-size: 0.75rem;
+      color: var(--text-muted);
+    }
+    .activity-frame {
+      flex: 1;
+      width: 100%;
+      border: none;
+      background: var(--bg);
+    }
+    .activity-loader {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      padding: 24px;
+      text-align: center;
+    }
+    .activity-loader img {
+      width: 72px;
+      height: 72px;
+      object-fit: contain;
+    }
+    .btn-open {
+      background: var(--gradient);
+      color: #071216;
+      border: none;
+      border-radius: 999px;
+      padding: 10px 20px;
+      font-weight: 700;
+      text-decoration: none;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+  <div class="activity-shell">
+    <header class="activity-bar">
+      <div class="activity-brand">
+        <img src="icons/sb-bookworm.png?v=3" alt="SB Bookworm">
+        <span>Spineless Bound</span>
+      </div>
+      <div class="activity-nav" id="activity-nav" style="display:none">
+        <button data-route="#/stream" class="active">Stream &amp; Sprints</button>
+        <button data-route="#/library">Library &amp; Vote</button>
+        <button data-route="#/discussions">Board</button>
+        <button data-route="#/calendar">Calendar</button>
+        <button data-route="#/club">Club</button>
+      </div>
+      <div class="activity-status" id="activity-status">Connecting to Discord...</div>
+    </header>
+
+    <div class="activity-loader" id="activity-loader">
+      <img src="icons/sb-bookworm.png?v=3" alt="SB Bookworm">
+      <div id="loader-msg" style="font-weight:700">Launching Spineless Bound inside Discord Voice...</div>
+      <div id="loader-sub" style="font-size:0.84rem;color:var(--text-muted);max-width:420px">
+        Authenticating your Discord voice session with SB Bookworm.
+      </div>
+    </div>
+
+    <iframe id="activity-frame" class="activity-frame" style="display:none" title="Spineless Bound Book Club"></iframe>
+  </div>
+
+  <script type="module">
+    const statusEl = document.getElementById('activity-status');
+    const loaderEl = document.getElementById('activity-loader');
+    const loaderMsg = document.getElementById('loader-msg');
+    const loaderSub = document.getElementById('loader-sub');
+    const frameEl = document.getElementById('activity-frame');
+    const navEl = document.getElementById('activity-nav');
+
+    const showApp = (initialRoute = '#/stream', statusText = 'Live in Discord') => {
+      loaderEl.style.display = 'none';
+      navEl.style.display = 'flex';
+      frameEl.style.display = 'block';
+      frameEl.src = 'index.php' + initialRoute;
+      statusEl.textContent = statusText;
+    };
+
+    navEl.querySelectorAll('button[data-route]').forEach((btn) => {
+      btn.onclick = () => {
+        navEl.querySelectorAll('button').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        frameEl.src = 'index.php' + btn.dataset.route;
+      };
+    });
+
+    async function bootActivity() {
+      const qs = new URLSearchParams(window.location.search);
+      const isInsideDiscord = qs.has('frame_id') || qs.has('instance_id');
+
+      if (!isInsideDiscord) {
+        statusEl.textContent = 'Browser Preview';
+        showApp('#/stream', 'Opened outside Discord Voice');
+        return;
+      }
+
+      try {
+        const cfgRes = await fetch('api/discord-activity-token.php');
+        const cfg = await cfgRes.json();
+        if (!cfg.clientId) {
+          throw new Error('Set client_id and client_secret in includes/discord.config.php to enable Discord Activity.');
+        }
+
+        const { DiscordSDK } = await import('https://esm.sh/@discord/embedded-app-sdk@1.9.0');
+        const discordSdk = new DiscordSDK(cfg.clientId);
+        await discordSdk.ready();
+        statusEl.textContent = 'Authorizing...';
+
+        const { code } = await discordSdk.commands.authorize({
+          client_id: cfg.clientId,
+          response_type: 'code',
+          state: '',
+          prompt: 'none',
+          scope: ['identify', 'guilds'],
+        });
+
+        const tokenRes = await fetch('api/discord-activity-token.php', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code, guildId: discordSdk.guildId || '' }),
+        });
+        const tokenData = await tokenRes.json();
+        if (!tokenData.ok || !tokenData.access_token) {
+          throw new Error(tokenData.error || 'Token exchange failed');
+        }
+
+        await discordSdk.commands.authenticate({ access_token: tokenData.access_token });
+        showApp(
+          tokenData.authenticated ? '#/stream' : '#/auth',
+          tokenData.authenticated ? 'Voice Call Connected' : 'Sign in to link your account'
+        );
+      } catch (err) {
+        statusEl.textContent = 'Activity Setup Needed';
+        loaderMsg.textContent = 'Spineless Bound Discord Activity';
+        loaderSub.innerHTML = `${err.message || 'Could not initialize Discord Embedded App SDK.'}<br><br><a class="btn-open" href="index.php">Open Spineless Bound Directly</a>`;
+      }
+    }
+
+    bootActivity();
+  </script>
+</body>
+</html>

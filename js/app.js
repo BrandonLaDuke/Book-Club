@@ -6,6 +6,8 @@
     userClubs: [],
     unreadNotifications: 0,
     isLocalhost: false,
+    discordOAuthConfigured: false,
+    discordBotConfigured: false,
   };
 
   const $app = document.getElementById('app');
@@ -25,11 +27,16 @@
   }
 
   let activePollTimer = null;
+  let activeSprintTimer = null;
 
   function clearActiveTimers() {
     if (activePollTimer) {
       clearInterval(activePollTimer);
       activePollTimer = null;
+    }
+    if (activeSprintTimer) {
+      clearInterval(activeSprintTimer);
+      activeSprintTimer = null;
     }
   }
 
@@ -181,16 +188,249 @@
     return `<div class="${cls}">${esc(clubInitials(club?.clubName || 'SB'))}</div>`;
   }
 
+  const KOFI_URL = 'https://ko-fi.com/brandonladuke';
+  const SUPPORT_DISMISS_KEY = 'sb_support_prompt_dismissed_until';
+
+  function isSupportPromptDismissed() {
+    try {
+      const until = Number(localStorage.getItem(SUPPORT_DISMISS_KEY) || 0);
+      return until > Date.now();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function openSupportHostingModal() {
+    openModal('Supporting Spineless Bound & Independent Projects', `
+      <div class="support-modal-body">
+        <p style="margin-top:0">
+          <strong>Spineless Bound</strong> and the <strong>SB Bookworm</strong> Discord bot are independently built, maintained, and funded by a single developer &mdash; with no corporate backing or investor funding.
+        </p>
+        <p>
+          Creating clubs, tracking books, voting, and connecting Discord will always remain free for readers. Optional contributions on Ko-fi go directly toward:
+        </p>
+        <ul class="support-modal-list">
+          <li><strong>Server &amp; database hosting</strong> to keep Spineless Bound fast and online</li>
+          <li><strong>Domain renewal, SSL security, &amp; operating expenses</strong> for the site and Discord bot</li>
+          <li><strong>Ongoing maintenance &amp; other independent projects</strong> built by the same developer</li>
+        </ul>
+        <p style="font-size:0.84rem;color:var(--text-muted);margin-bottom:16px">
+          There is never any pressure to contribute &mdash; enjoying the site and sharing your club with fellow readers helps just as much.
+        </p>
+        <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+          <a href="${KOFI_URL}" target="_blank" rel="noopener" class="btn-kofi">
+            <span class="material-icons-round" style="font-size:18px">favorite</span>
+            Support on Ko-fi
+          </a>
+        </div>
+      </div>
+    `);
+  }
+
+  function renderSupportPromptCard() {
+    if (isSupportPromptDismissed()) return '';
+    return `
+      <div class="card support-card" id="sb-support-prompt-card">
+        <div class="support-card__head">
+          <span class="support-card__eyebrow">
+            <span class="material-icons-round" style="font-size:15px;color:#5cb85c">dns</span>
+            Independently Run
+          </span>
+          <button type="button" class="btn-icon support-card__dismiss" id="dismiss-support-prompt-btn" title="Dismiss for 30 days" aria-label="Dismiss support notice">
+            <span class="material-icons-round" style="font-size:16px">close</span>
+          </button>
+        </div>
+        <p class="support-card__text">
+          Spineless Bound is built and hosted by one independent developer to keep book clubs free for everyone. Optional Ko-fi support helps cover server hosting costs and supports my other independent projects.
+        </p>
+        <div class="support-card__actions">
+          <a href="${KOFI_URL}" target="_blank" rel="noopener" class="btn-kofi" style="padding:6px 12px;font-size:0.78rem">
+            <span class="material-icons-round" style="font-size:15px">favorite</span>
+            Support on Ko-fi
+          </a>
+          <button type="button" class="btn-secondary" id="learn-more-support-btn" style="padding:6px 11px;font-size:0.76rem">Learn More</button>
+        </div>
+      </div>
+    `;
+  }
+
+  function bindSupportPromptCard(rootEl) {
+    if (!rootEl) return;
+    const dismissBtn = rootEl.querySelector('#dismiss-support-prompt-btn');
+    if (dismissBtn) {
+      dismissBtn.onclick = () => {
+        try {
+          localStorage.setItem(SUPPORT_DISMISS_KEY, String(Date.now() + 30 * 24 * 60 * 60 * 1000));
+        } catch (_) { /* ignore storage errors */ }
+        const card = rootEl.querySelector('#sb-support-prompt-card');
+        if (card) card.remove();
+      };
+    }
+    const learnBtn = rootEl.querySelector('#learn-more-support-btn');
+    if (learnBtn) {
+      learnBtn.onclick = () => openSupportHostingModal();
+    }
+  }
+
+  function renderClubRightSidebarHtml({ club = {}, cur = null, next = null, nextEvent = null, idPrefix = 'club-side' } = {}) {
+    const goalText = cur
+      ? (Number(cur.pageNumber) > 0 ? `Read to page ${cur.pageNumber}` : (cur.chapter ? `Read to chapter ${cur.chapter}` : cur.customGoal || 'Set Goal'))
+      : '';
+    return `
+      <aside class="stream-col club-right-sidebar" id="${esc(idPrefix)}-aside">
+        <div class="card card--gradient-border">
+          <span class="badge badge--active" style="margin-bottom:10px">Currently Reading</span>
+          ${cur ? `
+            <div style="display:flex;gap:14px;align-items:center">
+              <img src="${esc(cur.coverArtURL || 'img/book-placeholder.svg')}" class="open-book-btn" data-id="${cur.bookId}" style="width:74px;height:110px;object-fit:cover;border-radius:8px;cursor:pointer" alt="">
+              <div style="min-width:0">
+                <h4 style="margin:0 0 4px;cursor:pointer" class="open-book-btn" data-id="${cur.bookId}">${esc(cur.bookTitle)}</h4>
+                <div style="font-size:0.84rem;color:var(--text-muted);margin-bottom:8px">by ${esc(cur.bookAuthor)}</div>
+                <div style="font-size:0.84rem"><strong>Goal:</strong> ${esc(goalText)}</div>
+              </div>
+            </div>
+            <div style="margin-top:12px;display:flex;gap:8px">
+              <a href="#/library" class="btn-secondary" style="font-size:0.8rem">Open Library</a>
+            </div>
+          ` : `<p style="color:var(--text-muted);margin:0">No book selected yet. Visit the <a href="#/library">Library</a> to add one!</p>`}
+        </div>
+
+        ${renderSupportPromptCard()}
+
+        ${next ? `
+          <div class="card">
+            <span class="badge badge--public" style="margin-bottom:10px">Up Next</span>
+            <div style="display:flex;gap:12px;align-items:center">
+              <img src="${esc(next.coverArtURL || 'img/book-placeholder.svg')}" class="open-book-btn" data-id="${next.bookId}" style="width:56px;height:84px;object-fit:cover;border-radius:6px;cursor:pointer" alt="">
+              <div style="min-width:0">
+                <div style="font-weight:700;cursor:pointer" class="open-book-btn" data-id="${next.bookId}">${esc(next.bookTitle)}</div>
+                <div style="font-size:0.82rem;color:var(--text-muted)">by ${esc(next.bookAuthor)}</div>
+              </div>
+            </div>
+          </div>
+        ` : ''}
+
+        ${nextEvent ? `
+          <div class="card">
+            <span class="badge badge--public" style="margin-bottom:8px">Upcoming ${nextEvent.eventType === 'reading_goal' ? 'Reading Goal' : (nextEvent.eventType === 'event' ? 'Event' : 'Meeting')}</span>
+            <div style="font-weight:700;font-size:1rem;margin-bottom:4px">${esc(nextEvent.title)}</div>
+            <div style="font-size:0.82rem;color:var(--text-muted);margin-bottom:8px">${formatDateTime(nextEvent.startsAt)}</div>
+            ${nextEvent.location ? `<div style="font-size:0.82rem;margin-bottom:8px"><span class="material-icons-round" style="font-size:15px;vertical-align:middle;color:var(--accent-green)">location_on</span> ${esc(nextEvent.location)}</div>` : ''}
+            <div style="display:flex;gap:8px;flex-wrap:wrap">
+              ${nextEvent.meetingUrl ? `<a href="${esc(nextEvent.meetingUrl)}" target="_blank" rel="noopener" class="btn-gradient" style="padding:6px 12px;font-size:0.8rem">Join ${esc(meetingModeLabel(nextEvent.meetingMode))}</a>` : ''}
+              <a href="#/calendar" class="btn-secondary" style="padding:6px 12px;font-size:0.8rem">Open Calendar</a>
+            </div>
+          </div>
+        ` : ''}
+
+        <div id="${esc(idPrefix)}-sprint-card"></div>
+
+        ${(club && (club.discordServerId || club.discordInviteUrl)) ? `<div id="${esc(idPrefix)}-discord-card" class="hidden"></div>` : ''}
+      </aside>
+    `;
+  }
+
+  function hydrateClubRightSidebar(idPrefix = 'club-side', club = null) {
+    const aside = document.getElementById(`${idPrefix}-aside`);
+    if (!aside) return;
+    hydrateSprintCard(`${idPrefix}-sprint-card`);
+    if (club && (club.discordServerId || club.discordInviteUrl)) {
+      hydrateDiscordCard(`${idPrefix}-discord-card`);
+    }
+    bindSupportPromptCard(aside);
+    aside.querySelectorAll('.open-book-btn').forEach((el) => {
+      el.onclick = () => openBookDetailModal(Number(el.dataset.id));
+    });
+  }
+
+  function openJitsiMeetingModal(roomName, title = 'Club Voice & Video Room') {
+    const cleanRoom = String(roomName || '').replace(/[^a-zA-Z0-9_-]/g, '');
+    if (!cleanRoom) return;
+    const displayName = encodeURIComponent(state.user?.displayName || 'Bookworm');
+    const url = `https://meet.jit.si/${encodeURIComponent(cleanRoom)}#userInfo.displayName=%22${displayName}%22&config.prejoinPageEnabled=true`;
+    openModal(title, `
+      <div class="jitsi-embed-wrap">
+        <iframe src="${esc(url)}" allow="camera; microphone; fullscreen; display-capture; autoplay" allowfullscreen title="${esc(title)}"></iframe>
+      </div>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
+        <span style="font-size:0.78rem;color:var(--text-muted)">Powered by Jitsi Meet &bull; Join right in your browser or pop out in a new tab.</span>
+        <a href="${esc(url)}" target="_blank" rel="noopener" class="btn-secondary" style="padding:6px 12px;font-size:0.8rem"><span class="material-icons-round" style="font-size:15px">open_in_new</span>Pop Out Tab</a>
+      </div>
+    `);
+  }
+
   async function hydrateDiscordCard(containerId) {
     const el = document.getElementById(containerId);
     if (!el) return;
     try {
-      const d = await api('club_discord_status');
-      if (!d.configured) {
+      const [d, v] = await Promise.all([
+        api('club_discord_status'),
+        api('club_discord_voice_lounges').catch(() => ({ voiceChannels: [], quickChannels: [], botConfigured: false })),
+      ]);
+      if (!d.configured && !(v.voiceChannels || []).length && !(v.quickChannels || []).length) {
         el.classList.add('hidden');
         return;
       }
       el.classList.remove('hidden');
+
+      const voiceChannels = v.voiceChannels || [];
+      const quickChannels = v.quickChannels || [];
+
+      const voiceHtml = voiceChannels.length > 0 ? `
+        <div class="discord-voice-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+            <div style="font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-muted)">Voice Lounges</div>
+            <span style="font-size:0.72rem;color:var(--accent-green)">Click to join in Discord</span>
+          </div>
+          <div class="discord-voice-list">
+            ${voiceChannels.slice(0, 6).map((vc) => {
+              const members = vc.members || [];
+              const icon = vc.type === 'stage' ? 'podcasts' : 'volume_up';
+              return `
+                <div class="discord-voice-row ${members.length > 0 ? 'discord-voice-row--active' : ''}">
+                  <div class="discord-voice-row__main">
+                    <div class="discord-voice-row__title">
+                      <span class="material-icons-round" style="font-size:17px;color:${members.length > 0 ? 'var(--accent-green)' : 'var(--discord)'}">${icon}</span>
+                      <span>${esc(vc.name)}</span>
+                      ${members.length > 0 ? `<span class="badge badge--active" style="font-size:0.65rem;padding:1px 7px">${members.length} live</span>` : ''}
+                    </div>
+                    ${members.length > 0 ? `
+                      <div class="discord-voice-members">
+                        ${members.slice(0, 6).map((m) => `
+                          <span class="discord-voice-member" title="${esc(m.username)}">
+                            <img src="${esc(m.avatarUrl || 'img/pic.png')}" alt="">
+                            <span>${esc(m.username)}</span>
+                            ${m.selfMute ? '<span class="material-icons-round" style="font-size:12px;color:#ff8a95">mic_off</span>' : ''}
+                          </span>
+                        `).join('')}
+                        ${members.length > 6 ? `<span style="font-size:0.72rem;color:var(--text-muted)">+${members.length - 6}</span>` : ''}
+                      </div>
+                    ` : ''}
+                  </div>
+                  <div class="discord-voice-row__actions">
+                    <button type="button" class="btn-discord discord-join-voice-btn" data-channel-id="${esc(vc.id)}" data-web-url="${esc(vc.webUrl)}" style="padding:5px 11px;font-size:0.76rem">
+                      <span class="material-icons-round" style="font-size:15px">call</span>Join
+                    </button>
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+      ` : '';
+
+      const quickHtml = quickChannels.length > 0 ? `
+        <div>
+          <div style="font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-muted);margin-bottom:6px">Quick-Jump Channels</div>
+          <div class="discord-channels-list">
+            ${quickChannels.map((ch) => {
+              const icon = ch.type === 'voice' ? 'volume_up' : (ch.type === 'stage' ? 'podcasts' : (ch.type === 'forum' ? 'forum' : 'tag'));
+              return `<a href="${esc(ch.webUrl)}" target="_blank" rel="noopener" class="discord-channel-tag discord-channel-tag--link"><span class="material-icons-round" style="font-size:14px">${icon}</span>${esc(ch.name)}</a>`;
+            }).join('')}
+          </div>
+        </div>
+      ` : '';
+
       const membersHtml = (d.onlineMembers || []).length > 0 ? `
         <div>
           <div style="font-size:0.74rem;font-weight:700;text-transform:uppercase;letter-spacing:0.5px;color:var(--text-muted);margin-bottom:6px">Online Now</div>
@@ -208,32 +448,196 @@
         </div>
       ` : '';
 
-      const channelsHtml = (d.channels || []).length > 0 ? `
-        <div class="discord-channels-list">
-          ${d.channels.map((ch) => `<span class="discord-channel-tag"><span class="material-icons-round" style="font-size:14px">volume_up</span>${esc(ch.name)}</span>`).join('')}
-        </div>
-      ` : '';
-
       el.innerHTML = `
         <div class="discord-card">
           <div class="discord-card__head">
             <div style="display:flex;align-items:center;gap:10px">
               <span class="material-icons-round" style="color:var(--discord);font-size:26px">headset_mic</span>
               <div>
-                <div style="font-weight:800;font-size:1rem">${esc(d.serverName)}</div>
+                <div style="font-weight:800;font-size:1rem">${esc(d.serverName || 'Club Discord')}</div>
                 <div style="font-size:0.78rem;color:var(--text-muted)">Club Discord Community</div>
               </div>
             </div>
             ${d.widgetEnabled ? `<span class="discord-online-pill"><span class="discord-pulse"></span>${d.presenceCount} Online</span>` : ''}
           </div>
+          ${voiceHtml}
+          ${quickHtml}
           ${membersHtml}
-          ${channelsHtml}
-          ${(!d.widgetEnabled && d.serverId) ? `<div style="font-size:0.78rem;color:var(--text-muted)">Tip: Enable <strong>Server Settings → Widget</strong> in Discord to show live online members here.</div>` : ''}
+          ${(!d.widgetEnabled && d.serverId) ? `<div style="font-size:0.76rem;color:var(--text-muted)">Tip: Enable <strong>Server Settings → Widget</strong> in Discord to show who is live in voice rooms here.</div>` : ''}
           ${d.inviteUrl ? `<a href="${esc(d.inviteUrl)}" target="_blank" rel="noopener" class="btn-discord" style="align-self:flex-start"><span class="material-icons-round" style="font-size:18px">login</span>Join Discord Server</a>` : ''}
         </div>
       `;
+
+      el.querySelectorAll('.discord-join-voice-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          const cid = btn.dataset.channelId;
+          const fallbackUrl = btn.dataset.webUrl;
+          btn.disabled = true;
+          try {
+            const res = await api('club_discord_channel_invite', { method: 'POST', body: { channelId: cid } });
+            window.open(res.url || fallbackUrl, '_blank', 'noopener');
+          } catch (_) {
+            if (fallbackUrl) window.open(fallbackUrl, '_blank', 'noopener');
+          } finally {
+            btn.disabled = false;
+          }
+        };
+      });
     } catch (_) {
       el.classList.add('hidden');
+    }
+  }
+
+  async function hydrateSprintCard(containerId) {
+    const el = document.getElementById(containerId);
+    if (!el) return;
+    if (activeSprintTimer) {
+      clearInterval(activeSprintTimer);
+      activeSprintTimer = null;
+    }
+    try {
+      const data = await api('sprint_list');
+      const sp = data.activeSprint;
+      if (sp) {
+        el.innerHTML = `
+          <div class="card sprint-card sprint-card--active">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px">
+              <span class="badge badge--active"><span class="material-icons-round" style="font-size:13px">timer</span>Live Reading Sprint</span>
+              <span class="sprint-countdown" id="sprint-countdown-text">${formatCountdown(sp.remainingSeconds)}</span>
+            </div>
+            <div style="font-weight:800;font-size:1rem;margin-bottom:4px">${esc(sp.title)}</div>
+            <div style="font-size:0.78rem;color:var(--text-muted);margin-bottom:10px">
+              Hosted by ${esc(sp.creatorName)} &bull; ${sp.participants.length} reader${sp.participants.length === 1 ? '' : 's'}${sp.totalPages > 0 ? ` &bull; ${sp.totalPages} pages logged` : ''}
+            </div>
+            ${sp.participants.length > 0 ? `
+              <div class="sprint-participants">
+                ${sp.participants.map((p) => `
+                  <span class="sprint-participant-pill">
+                    <img src="${esc(p.profilepic)}" alt="">
+                    <span>${esc(p.displayName)}</span>
+                    ${p.pagesRead > 0 ? `<strong style="color:var(--accent-green)">${p.pagesRead}p</strong>` : ''}
+                  </span>
+                `).join('')}
+              </div>
+            ` : ''}
+            <div style="display:flex;flex-wrap:wrap;gap:8px;margin-top:10px">
+              <button type="button" class="${sp.joined ? 'btn-secondary' : 'btn-gradient'}" id="sprint-join-btn" style="padding:6px 14px;font-size:0.8rem">
+                ${sp.joined ? 'Leave Sprint' : 'Join Sprint'}
+              </button>
+              ${sp.canEnd ? `<button type="button" class="btn-secondary" id="sprint-end-btn" style="padding:6px 12px;font-size:0.78rem">End Early</button>` : ''}
+            </div>
+            <form id="sprint-pages-form" style="display:flex;gap:6px;margin-top:10px">
+              <input type="number" name="pagesRead" min="0" max="5000" value="${sp.myPages || ''}" placeholder="Log pages read..." style="flex:1;background:var(--surface-2);color:var(--text);border:1px solid var(--border-strong);border-radius:8px;padding:6px 10px;font-size:0.82rem" required>
+              <button type="submit" class="btn-secondary" style="padding:6px 12px;font-size:0.8rem;white-space:nowrap">Log Pages</button>
+            </form>
+          </div>
+        `;
+
+        let rem = Number(sp.remainingSeconds);
+        const cdEl = document.getElementById('sprint-countdown-text');
+        activeSprintTimer = setInterval(() => {
+          rem -= 1;
+          if (rem <= 0) {
+            clearInterval(activeSprintTimer);
+            activeSprintTimer = null;
+            if (cdEl) cdEl.textContent = "Time's up!";
+            toast("⏱️ Reading sprint finished! Don't forget to log your pages read.");
+            setTimeout(() => hydrateSprintCard(containerId), 1500);
+          } else if (cdEl) {
+            cdEl.textContent = formatCountdown(rem);
+          }
+        }, 1000);
+
+        document.getElementById('sprint-join-btn').onclick = async () => {
+          try {
+            const res = await api('sprint_join', { method: 'POST', body: { sprintId: sp.sprintId } });
+            toast(res.message);
+            hydrateSprintCard(containerId);
+          } catch (err) { toast(err.message, true); }
+        };
+        const endBtn = document.getElementById('sprint-end-btn');
+        if (endBtn) {
+          endBtn.onclick = async () => {
+            if (!confirm('End this reading sprint early?')) return;
+            try {
+              const res = await api('sprint_end', { method: 'POST', body: { sprintId: sp.sprintId } });
+              toast(res.message);
+              hydrateSprintCard(containerId);
+            } catch (err) { toast(err.message, true); }
+          };
+        }
+        document.getElementById('sprint-pages-form').onsubmit = async (e) => {
+          e.preventDefault();
+          const pagesRead = Number(new FormData(e.target).get('pagesRead'));
+          try {
+            const res = await api('sprint_log_pages', { method: 'POST', body: { sprintId: sp.sprintId, pagesRead } });
+            toast(res.message);
+            hydrateSprintCard(containerId);
+          } catch (err) { toast(err.message, true); }
+        };
+      } else {
+        const last = (data.recentSprints || [])[0];
+        el.innerHTML = `
+          <div class="card sprint-card">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px">
+              <span class="badge badge--public"><span class="material-icons-round" style="font-size:13px">timer</span>Reading Sprints</span>
+            </div>
+            <p style="font-size:0.82rem;color:var(--text-muted);margin:0 0 10px">Start a timed group reading session &mdash; synced live to Discord!</p>
+            <div style="display:flex;flex-wrap:wrap;gap:6px">
+              <button type="button" class="btn-secondary start-quick-sprint-btn" data-mins="15" style="padding:6px 11px;font-size:0.78rem">15m</button>
+              <button type="button" class="btn-gradient start-quick-sprint-btn" data-mins="25" style="padding:6px 12px;font-size:0.78rem">25m Sprint</button>
+              <button type="button" class="btn-secondary start-quick-sprint-btn" data-mins="45" style="padding:6px 11px;font-size:0.78rem">45m</button>
+              <button type="button" class="btn-secondary" id="custom-sprint-btn" style="padding:6px 11px;font-size:0.78rem">Custom</button>
+            </div>
+            ${last ? `
+              <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--border);font-size:0.76rem;color:var(--text-muted)">
+                Last sprint: <strong>${esc(last.title)}</strong> (${last.participants.length} reader${last.participants.length === 1 ? '' : 's'}${last.totalPages > 0 ? `, ${last.totalPages}p` : ''})
+              </div>
+            ` : ''}
+          </div>
+        `;
+        el.querySelectorAll('.start-quick-sprint-btn').forEach((btn) => {
+          btn.onclick = async () => {
+            btn.disabled = true;
+            try {
+              const mins = Number(btn.dataset.mins);
+              const res = await api('sprint_start', { method: 'POST', body: { durationMinutes: mins } });
+              toast(res.message);
+              hydrateSprintCard(containerId);
+            } catch (err) { toast(err.message, true); } finally {
+              btn.disabled = false;
+            }
+          };
+        });
+        const customBtn = document.getElementById('custom-sprint-btn');
+        if (customBtn) {
+          customBtn.onclick = () => {
+            openModal('Start Group Reading Sprint', `
+              <form id="custom-sprint-form" class="form-stack">
+                <div class="field"><label>Sprint Title</label><input type="text" name="title" placeholder="e.g. Chapter 5 Catch-Up Sprint" maxlength="180"></div>
+                <div class="field"><label>Duration (minutes, 5–120)</label><input type="number" name="durationMinutes" min="5" max="120" value="30" required></div>
+                <button type="submit" class="btn-gradient">Start Sprint &amp; Notify Club</button>
+              </form>
+            `, (close) => {
+              document.getElementById('custom-sprint-form').onsubmit = async (e) => {
+                e.preventDefault();
+                const fd = new FormData(e.target);
+                try {
+                  const res = await api('sprint_start', {
+                    method: 'POST',
+                    body: { title: fd.get('title'), durationMinutes: Number(fd.get('durationMinutes')) },
+                  });
+                  close();
+                  toast(res.message);
+                  hydrateSprintCard(containerId);
+                } catch (err) { toast(err.message, true); }
+              };
+            });
+          };
+        }
+      }
+    } catch (_) {
+      el.innerHTML = '';
     }
   }
 
@@ -354,6 +758,8 @@
     state.userClubs = data.userClubs || [];
     state.unreadNotifications = data.unreadNotifications || 0;
     state.isLocalhost = !!data.isLocalhost;
+    state.discordOAuthConfigured = !!data.discordOAuthConfigured;
+    state.discordBotConfigured = !!data.discordBotConfigured;
     renderChrome();
   }
 
@@ -392,9 +798,25 @@
     return { view: parts[0] || 'stream', param: parts[1] || null };
   }
 
+  let kofiWidgetDrawn = false;
+
+  function syncKofiWidgetVisibility(showOnLogin) {
+    document.body.classList.toggle('show-kofi-widget', !!showOnLogin);
+    if (showOnLogin && !kofiWidgetDrawn && window.kofiWidgetOverlay) {
+      kofiWidgetDrawn = true;
+      window.kofiWidgetOverlay.draw('brandonladuke', {
+        'type': 'floating-chat',
+        'floating-chat.donateButton.text': 'Support me',
+        'floating-chat.donateButton.background-color': '#5cb85c',
+        'floating-chat.donateButton.text-color': '#fff',
+      });
+    }
+  }
+
   function renderChrome() {
     const { view } = getRoute();
     const showNav = state.authenticated && state.user && state.user.onboardingComplete === 1;
+    syncKofiWidgetVisibility(!state.authenticated);
 
     if (!showNav) {
       $sidebar.classList.add('hidden');
@@ -468,6 +890,13 @@
           <span class="material-icons-round">logout</span>
         </button>
       </div>
+      <div class="sidebar__legal">
+        <a href="privacy.html" target="_blank" rel="noopener">Privacy</a>
+        <span>&middot;</span>
+        <a href="terms.html" target="_blank" rel="noopener">Terms</a>
+        <span>&middot;</span>
+        <button type="button" class="sidebar__legal-btn" id="sidebar-support-btn">Support</button>
+      </div>
     `;
 
     $mobileTopbar.innerHTML = `
@@ -507,6 +936,8 @@
     if (mSel) mSel.onchange = handleSwitch;
 
     document.getElementById('sidebar-profile-btn').onclick = () => navigate('#/profile');
+    const sidebarSupportBtn = document.getElementById('sidebar-support-btn');
+    if (sidebarSupportBtn) sidebarSupportBtn.onclick = () => openSupportHostingModal();
     document.getElementById('logout-btn').onclick = async () => {
       await api('logout', { method: 'POST' });
       applyBootstrap({ authenticated: false });
@@ -583,14 +1014,48 @@
                       <input type="password" name="pwdRepeat" placeholder="Repeat password" required>
                     </div>
                   </div>
+                  <div class="auth-legal-checks">
+                    <label class="auth-check-label">
+                      <input type="checkbox" name="confirmAge13" value="1" required>
+                      <span>I confirm that I am at least <strong>13 years old</strong> (minimum age required to use Spineless Bound &amp; SB Bookworm).</span>
+                    </label>
+                    <label class="auth-check-label">
+                      <input type="checkbox" name="acceptTerms" value="1" required>
+                      <span>I agree to the <a href="terms.html" target="_blank" rel="noopener">Terms of Use</a> and <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</span>
+                    </label>
+                  </div>
                   <button type="submit" class="btn-gradient" style="width:100%">Create Account</button>
                 </form>
               `}
               <div id="auth-feedback"></div>
+              <div style="margin-top:16px;padding-top:16px;border-top:1px solid var(--border)">
+                ${state.discordOAuthConfigured
+                  ? `<a href="api/discord-oauth.php?mode=login" class="btn-discord" style="width:100%;justify-content:center"><span class="material-icons-round" style="font-size:19px">headset_mic</span>Continue with Discord</a>`
+                  : `<button type="button" class="btn-discord" id="auth-discord-unconfigured-btn" style="width:100%;justify-content:center;opacity:0.85"><span class="material-icons-round" style="font-size:19px">headset_mic</span>Continue with Discord</button>`}
+                <p class="auth-legal-note">You must be 13+ to use Spineless Bound. By continuing, you agree to the <a href="terms.html" target="_blank" rel="noopener">Terms of Use</a> and <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</p>
+              </div>
             </div>
           </div>
+          <footer class="auth-footer-links">
+            <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>
+            <span>&middot;</span>
+            <a href="terms.html" target="_blank" rel="noopener">Terms of Use</a>
+            <span>&middot;</span>
+            <a href="${KOFI_URL}" target="_blank" rel="noopener">Support</a>
+            <span>&middot;</span>
+            <span>13+ Only</span>
+            <span>&middot;</span>
+            <span>Independently owned &amp; solo-run</span>
+          </footer>
         </div>
       `;
+
+      const discUnconfBtn = document.getElementById('auth-discord-unconfigured-btn');
+      if (discUnconfBtn) {
+        discUnconfBtn.onclick = () => {
+          toast('Discord OAuth2 requires client_id & client_secret in includes/discord.config.php.', true);
+        };
+      }
 
       document.getElementById('tab-login').onclick = () => { tab = 'login'; render(); };
       document.getElementById('tab-signup').onclick = () => { tab = 'signup'; render(); };
@@ -630,6 +1095,14 @@
         signupForm.onsubmit = async (e) => {
           e.preventDefault();
           const fd = new FormData(signupForm);
+          if (!fd.get('confirmAge13')) {
+            toast('You must confirm that you are at least 13 years old to create an account.', true);
+            return;
+          }
+          if (!fd.get('acceptTerms')) {
+            toast('Please agree to the Terms of Use and Privacy Policy to continue.', true);
+            return;
+          }
           try {
             const data = await api('signup', {
               method: 'POST',
@@ -638,6 +1111,8 @@
                 mail: fd.get('mail'),
                 pwd: fd.get('pwd'),
                 pwdRepeat: fd.get('pwdRepeat'),
+                confirmAge13: true,
+                acceptTerms: true,
               },
             });
             toast(data.message);
@@ -699,6 +1174,11 @@
             </div>
 
             <div class="field">
+              <label>Pronouns (optional)</label>
+              <input type="text" name="pronouns" value="${esc(state.user.pronouns || '')}" placeholder="e.g. she/her, he/him, they/them" maxlength="60">
+            </div>
+
+            <div class="field">
               <label>Profile Picture</label>
               <div class="avatar-picker">
                 <img id="onboarding-avatar-preview" class="avatar avatar--lg" src="${esc(state.user.profilepic)}" alt="">
@@ -713,6 +1193,15 @@
               <label>Short Bio</label>
               <textarea name="about" rows="3" placeholder="Favorite genres, authors, or what you're excited to read next...">${esc(state.user.about)}</textarea>
             </div>
+
+            ${!state.user.ageConfirmedAt ? `
+              <div class="auth-legal-checks">
+                <label class="auth-check-label">
+                  <input type="checkbox" name="confirmAge13" value="1" required>
+                  <span>I confirm that I am at least <strong>13 years old</strong> and agree to the <a href="terms.html" target="_blank" rel="noopener">Terms of Use</a> and <a href="privacy.html" target="_blank" rel="noopener">Privacy Policy</a>.</span>
+                </label>
+              </div>
+            ` : ''}
 
             <button type="submit" class="btn-gradient" style="width:100%">Save Profile &amp; Continue</button>
           </form>
@@ -751,10 +1240,14 @@
     };
   }
 
-  function renderStreamPostCard(p, { showClubPill = false } = {}) {
+  function renderStreamPostCard(p, { showClubPill = false, isDetailView = false } = {}) {
     const type = p.postType || 'user';
     const isAuto = type !== 'user';
     const meta = p.postMeta || {};
+    const allComments = p.comments || [];
+    const totalComments = allComments.length;
+    const hasHiddenComments = !isDetailView && totalComments > 2;
+    const visibleComments = isDetailView ? allComments : allComments.slice(-2);
 
     const clubBarHtml = showClubPill ? `
       <div class="feed-club-bar">
@@ -763,7 +1256,7 @@
           <span>${esc(p.clubName || 'Book Club')}</span>
           <span class="material-icons-round" style="font-size:15px;color:var(--text-muted)">arrow_forward</span>
         </button>
-        <span class="post-card__time">${formatDate(p.timeStamp)}</span>
+        <a href="#/post/${p.postId}" class="post-card__time" style="color:var(--text-muted)">${formatDate(p.timeStamp)}</a>
       </div>
     ` : '';
 
@@ -773,16 +1266,37 @@
           <span class="material-icons-round" style="font-size:18px">thumb_up</span>
           <span class="like-count">${p.likeCount}</span>
         </button>
-        <span style="font-size:0.84rem;color:var(--text-muted)">${p.comments.length} ${p.comments.length === 1 ? 'comment' : 'comments'}</span>
+        <a href="#/post/${p.postId}" style="font-size:0.84rem;color:var(--text-muted);text-decoration:none">
+          ${totalComments} ${totalComments === 1 ? 'comment' : 'comments'}
+        </a>
+        ${!isDetailView ? `
+          <a href="#/post/${p.postId}" class="post-open-link" title="Open dedicated post page">
+            <span>View Post</span>
+            <span class="material-icons-round" style="font-size:16px">open_in_new</span>
+          </a>
+        ` : ''}
       </div>
 
       <div class="comments-box">
-        ${p.comments.map((c) => `
+        ${hasHiddenComments ? `
+          <a href="#/post/${p.postId}" class="view-all-comments-link">
+            <span class="material-icons-round" style="font-size:16px">forum</span>
+            View all ${totalComments} comments
+          </a>
+        ` : ''}
+        ${isDetailView && totalComments === 0 ? `<div style="font-size:0.86rem;color:var(--text-muted);margin-bottom:8px">No comments yet. Be the first to reply!</div>` : ''}
+        ${visibleComments.map((c) => `
           <div class="comment-item">
             <img class="avatar avatar--sm" src="${esc(c.authorAvatar)}" alt="" onclick="window.location.hash='#/profile/${esc(c.uidUsers)}'" style="cursor:pointer">
-            <div>
+            <div class="comment-item__body">
               <strong style="font-size:0.84rem;cursor:pointer" onclick="window.location.hash='#/profile/${esc(c.uidUsers)}'">${esc(c.authorName)}</strong>
               <div style="font-size:0.88rem">${esc(c.commentText)}</div>
+              <div class="comment-item__footer">
+                <button type="button" class="comment-like-btn ${c.likedByMe ? 'liked' : ''}" data-comment-id="${c.commentId}">
+                  <span class="material-icons-round" style="font-size:14px">thumb_up</span>
+                  <span class="comment-like-count">${c.likeCount || 0}</span>
+                </button>
+              </div>
             </div>
           </div>
         `).join('')}
@@ -998,13 +1512,26 @@
     `;
   }
 
-  function bindStreamPostActions(container, reloadFn) {
+  function bindStreamPostActions(container, reloadFn, { onDeleted = null } = {}) {
     container.querySelectorAll('.like-btn').forEach((btn) => {
       btn.onclick = async () => {
         try {
           const res = await api('post_toggle_like', { method: 'POST', body: { postId: Number(btn.dataset.id) } });
           btn.classList.toggle('liked', res.liked);
           btn.querySelector('.like-count').textContent = res.likeCount;
+        } catch (err) { toast(err.message, true); }
+      };
+    });
+
+    container.querySelectorAll('.comment-like-btn').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await api('post_comment_toggle_like', {
+            method: 'POST',
+            body: { commentId: Number(btn.dataset.commentId) },
+          });
+          btn.classList.toggle('liked', res.liked);
+          btn.querySelector('.comment-like-count').textContent = res.likeCount;
         } catch (err) { toast(err.message, true); }
       };
     });
@@ -1027,7 +1554,8 @@
         try {
           await api('post_delete', { method: 'POST', body: { postId: Number(btn.dataset.id) } });
           toast('Post deleted');
-          reloadFn();
+          if (onDeleted) onDeleted();
+          else reloadFn();
         } catch (err) { toast(err.message, true); }
       };
     });
@@ -1154,58 +1682,11 @@
           ${data.posts.length === 0 ? `<div class="card empty-state">No posts in this club yet. Start the conversation above!</div>` : data.posts.map((p) => renderStreamPostCard(p, { showClubPill: false })).join('')}
         </div>
 
-        <div class="stream-col">
-          <div class="card card--gradient-border">
-            <span class="badge badge--active" style="margin-bottom:10px">Currently Reading</span>
-            ${cur ? `
-              <div style="display:flex;gap:14px;align-items:center">
-                <img src="${esc(cur.coverArtURL || 'img/book-placeholder.svg')}" class="open-book-btn" data-id="${cur.bookId}" style="width:74px;height:110px;object-fit:cover;border-radius:8px;cursor:pointer" alt="">
-                <div>
-                  <h4 style="margin:0 0 4px;cursor:pointer" class="open-book-btn" data-id="${cur.bookId}">${esc(cur.bookTitle)}</h4>
-                  <div style="font-size:0.84rem;color:var(--text-muted);margin-bottom:8px">by ${esc(cur.bookAuthor)}</div>
-                  <div style="font-size:0.84rem"><strong>Goal:</strong> ${esc(goalText)}</div>
-                </div>
-              </div>
-              <div style="margin-top:12px;display:flex;gap:8px">
-                <a href="#/library" class="btn-secondary" style="font-size:0.8rem">Open Library</a>
-              </div>
-            ` : `<p style="color:var(--text-muted);margin:0">No book selected yet. Visit the <a href="#/library">Library</a> to add one!</p>`}
-          </div>
-
-          ${next ? `
-            <div class="card">
-              <span class="badge badge--public" style="margin-bottom:10px">Up Next</span>
-              <div style="display:flex;gap:12px;align-items:center">
-                <img src="${esc(next.coverArtURL || 'img/book-placeholder.svg')}" class="open-book-btn" data-id="${next.bookId}" style="width:56px;height:84px;object-fit:cover;border-radius:6px;cursor:pointer" alt="">
-                <div>
-                  <div style="font-weight:700;cursor:pointer" class="open-book-btn" data-id="${next.bookId}">${esc(next.bookTitle)}</div>
-                  <div style="font-size:0.82rem;color:var(--text-muted)">by ${esc(next.bookAuthor)}</div>
-                </div>
-              </div>
-            </div>
-          ` : ''}
-
-          ${data.nextEvent ? `
-            <div class="card">
-              <span class="badge badge--public" style="margin-bottom:8px">Upcoming ${data.nextEvent.eventType === 'reading_goal' ? 'Reading Goal' : (data.nextEvent.eventType === 'event' ? 'Event' : 'Meeting')}</span>
-              <div style="font-weight:700;font-size:1rem;margin-bottom:4px">${esc(data.nextEvent.title)}</div>
-              <div style="font-size:0.82rem;color:var(--text-muted);margin-bottom:8px">${formatDateTime(data.nextEvent.startsAt)}</div>
-              ${data.nextEvent.location ? `<div style="font-size:0.82rem;margin-bottom:8px"><span class="material-icons-round" style="font-size:15px;vertical-align:middle;color:var(--accent-green)">location_on</span> ${esc(data.nextEvent.location)}</div>` : ''}
-              <div style="display:flex;gap:8px;flex-wrap:wrap">
-                ${data.nextEvent.meetingUrl ? `<a href="${esc(data.nextEvent.meetingUrl)}" target="_blank" rel="noopener" class="btn-gradient" style="padding:6px 12px;font-size:0.8rem">Join ${esc(meetingModeLabel(data.nextEvent.meetingMode))}</a>` : ''}
-                <a href="#/calendar" class="btn-secondary" style="padding:6px 12px;font-size:0.8rem">Open Calendar</a>
-              </div>
-            </div>
-          ` : ''}
-
-          ${(club.discordServerId || club.discordInviteUrl) ? `<div id="stream-discord-card" class="hidden"></div>` : ''}
-        </div>
+        ${renderClubRightSidebarHtml({ club, cur, next, nextEvent: data.nextEvent, idPrefix: 'stream' })}
       </div>
     `;
 
-    if (club.discordServerId || club.discordInviteUrl) {
-      hydrateDiscordCard('stream-discord-card');
-    }
+    hydrateClubRightSidebar('stream', club);
 
     document.getElementById('post-composer-form').onsubmit = async (e) => {
       e.preventDefault();
@@ -1302,6 +1783,47 @@
     bindStreamPostActions($app, () => renderAllClubsFeedView(activeFilter));
   }
 
+  async function renderPostDetailView(postId) {
+    const pid = Number(postId);
+    if (!pid) return navigate('#/stream');
+    clearActiveTimers();
+    $app.innerHTML = `<div class="empty-state">Loading post...</div>`;
+    const [data, side] = await Promise.all([
+      api(`post_detail&postId=${pid}`),
+      state.activeClub ? api('club_sidebar').catch(() => null) : Promise.resolve(null),
+    ]);
+    const p = data.post;
+
+    $app.innerHTML = `
+      <div class="page-header" style="margin-bottom:16px">
+        <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+          <a href="#/stream" class="btn-secondary" style="padding:7px 14px;font-size:0.84rem">
+            <span class="material-icons-round" style="font-size:17px">arrow_back</span>Back to Stream
+          </a>
+          <a href="#/feed" class="btn-secondary" style="padding:7px 14px;font-size:0.84rem">
+            <span class="material-icons-round" style="font-size:17px">auto_awesome_motion</span>All Clubs Feed
+          </a>
+        </div>
+        <span style="font-size:0.84rem;color:var(--text-muted)">${(p.comments || []).length} ${(p.comments || []).length === 1 ? 'comment' : 'comments'}</span>
+      </div>
+
+      ${renderTimeoutBannerHtml(data.activeTimeout)}
+
+      <div class="${side ? 'stream-grid' : ''}">
+        <div class="stream-col">
+          ${renderStreamPostCard(p, { showClubPill: true, isDetailView: true })}
+        </div>
+        ${side ? renderClubRightSidebarHtml({ club: side.club, cur: side.currentlyReading, next: side.readingNext, nextEvent: side.nextEvent, idPrefix: 'postdetail' }) : ''}
+      </div>
+    `;
+
+    if (side) hydrateClubRightSidebar('postdetail', side.club);
+
+    bindStreamPostActions($app, () => renderPostDetailView(pid), {
+      onDeleted: () => navigate('#/stream'),
+    });
+  }
+
   let currentLibraryTab = 'queue';
 
   async function renderLibraryView(tabOverride = null) {
@@ -1311,7 +1833,10 @@
     }
     clearActiveTimers();
     $app.innerHTML = `<div class="empty-state">Loading library...</div>`;
-    const data = await api('library_list');
+    const [data, side] = await Promise.all([
+      api('library_list'),
+      api('club_sidebar').catch(() => null),
+    ]);
     const cur = data.currentlyReading;
     const activePoll = data.activePoll;
     const suggestions = data.suggestions || [];
@@ -1351,6 +1876,8 @@
 
       ${renderTimeoutBannerHtml(data.activeTimeout)}
 
+      <div class="stream-grid">
+        <div class="stream-col">
       ${cur ? `
         <div class="card card--gradient-border currently-reading-hero">
           <img class="book-cover-lg open-book-btn" data-id="${cur.bookId}" src="${esc(cur.coverArtURL || 'img/book-placeholder.svg')}" alt="" style="cursor:pointer">
@@ -1360,11 +1887,23 @@
               ${workTypeBadgeHtml(cur.workType)}
             </div>
             <h3 style="margin:0 0 4px;font-size:1.45rem;cursor:pointer" class="open-book-btn" data-id="${cur.bookId}">${esc(cur.bookTitle)}</h3>
-            <div style="color:var(--text-muted);margin-bottom:10px">by ${esc(cur.bookAuthor)} &bull; Suggested by ${esc(cur.suggestedByName)}</div>
-            <div style="margin-bottom:12px"><strong>Current Goal:</strong> ${esc(goalText)}${cur.goalDueDate ? ` <span class="badge badge--public" style="margin-left:6px">Due ${esc(formatDate(cur.goalDueDate + ' 00:00:00'))}</span>` : ''}</div>
-            <div style="display:flex;flex-wrap:wrap;gap:10px">
+            <div style="color:var(--text-muted);margin-bottom:10px">by ${esc(cur.bookAuthor)} &bull; Suggested by ${esc(cur.suggestedByName)}${data.activeReadersCount > 0 ? ` &bull; ${data.activeReadersCount} reading` : ''}</div>
+            <div style="margin-bottom:10px"><strong>Current Goal:</strong> ${esc(goalText)}${cur.goalDueDate ? ` <span class="badge badge--public" style="margin-left:6px">Due ${esc(formatDate(cur.goalDueDate + ' 00:00:00'))}</span>` : ''}</div>
+            ${data.myProgress && (data.myProgress.currentChapter || data.myProgress.currentPage > 0 || data.myProgress.status === 'finished') ? `
+              <div style="font-size:0.84rem;color:var(--accent-green);margin-bottom:10px">
+                <strong>My Progress:</strong> ${data.myProgress.status === 'finished' ? 'Finished ✓' : [data.myProgress.currentChapter ? `Ch. ${esc(data.myProgress.currentChapter)}` : '', data.myProgress.currentPage > 0 ? `Page ${data.myProgress.currentPage}` : ''].filter(Boolean).join(' · ') || 'Reading'}
+              </div>
+            ` : ''}
+            <div style="display:flex;flex-wrap:wrap;gap:8px">
+              <button type="button" class="${data.myProgress?.optedInRole ? 'btn-gradient' : 'btn-secondary'}" id="toggle-reading-role-btn" data-id="${cur.bookId}">
+                <span class="material-icons-round" style="font-size:17px">${data.myProgress?.optedInRole ? 'bookmark_added' : 'bookmark_add'}</span>
+                ${data.myProgress?.optedInRole ? "I'm Reading This ✓" : (data.hasReadingRole ? "I'm Reading This (Discord Role)" : "I'm Reading This")}
+              </button>
+              <button type="button" class="btn-secondary" id="update-my-progress-btn" data-id="${cur.bookId}">
+                <span class="material-icons-round" style="font-size:17px">menu_book</span>My Progress
+              </button>
               <button class="btn-secondary" id="update-goal-btn" data-id="${cur.bookId}">Update Reading Goal</button>
-              <button class="btn-gradient open-book-btn" data-id="${cur.bookId}">Ratings &amp; Comments</button>
+              <button class="btn-gradient open-book-btn" data-id="${cur.bookId}">Ratings &amp; Reviews</button>
               ${cur.whereToBuy ? `<a href="${esc(cur.whereToBuy)}" target="_blank" rel="noopener" class="btn-secondary"><span class="material-icons-round" style="font-size:17px">open_in_new</span>${esc(readLinkLabel(cur.whereToBuy, cur.workType))}</a>` : ''}
             </div>
           </div>
@@ -1468,7 +2007,12 @@
         </div>
         ${data.finished.length === 0 ? `<div class="card empty-state">Finished books will appear here.</div>` : `<div class="books-grid">${data.finished.map((b) => bookCard(b)).join('')}</div>`}
       </section>
+        </div>
+        ${side ? renderClubRightSidebarHtml({ club: side.club, cur: side.currentlyReading, next: side.readingNext, nextEvent: side.nextEvent, idPrefix: 'library' }) : ''}
+      </div>
     `;
+
+    if (side) hydrateClubRightSidebar('library', side.club);
 
     const setLibraryTab = (tabName) => {
       currentLibraryTab = tabName;
@@ -1959,6 +2503,63 @@
       };
     }
 
+    const toggleRoleBtn = document.getElementById('toggle-reading-role-btn');
+    if (toggleRoleBtn) {
+      toggleRoleBtn.onclick = async () => {
+        toggleRoleBtn.disabled = true;
+        try {
+          const res = await api('book_toggle_reading_role', { method: 'POST', body: { bookId: Number(toggleRoleBtn.dataset.id) } });
+          toast(res.message);
+          renderLibraryView();
+        } catch (err) { toast(err.message, true); } finally {
+          toggleRoleBtn.disabled = false;
+        }
+      };
+    }
+
+    const myProgBtn = document.getElementById('update-my-progress-btn');
+    if (myProgBtn && cur) {
+      myProgBtn.onclick = () => {
+        const mp = data.myProgress || {};
+        openModal(`My Progress — ${cur.bookTitle}`, `
+          <form id="my-progress-form" class="form-stack">
+            <div class="field-row">
+              <div class="field"><label>Current Chapter</label><input type="text" name="currentChapter" value="${esc(mp.currentChapter || '')}" placeholder="e.g. Ch. 8" maxlength="80"></div>
+              <div class="field"><label>Current Page</label><input type="number" name="currentPage" min="0" value="${mp.currentPage || ''}" placeholder="e.g. 142"></div>
+            </div>
+            <div class="field">
+              <label>Reading Status</label>
+              <select name="status">
+                <option value="reading" ${(mp.status || 'reading') === 'reading' ? 'selected' : ''}>Currently Reading</option>
+                <option value="finished" ${mp.status === 'finished' ? 'selected' : ''}>Finished</option>
+                <option value="paused" ${mp.status === 'paused' ? 'selected' : ''}>Paused / Taking a Break</option>
+              </select>
+            </div>
+            <button type="submit" class="btn-gradient">Save My Progress</button>
+          </form>
+        `, (close) => {
+          document.getElementById('my-progress-form').onsubmit = async (e) => {
+            e.preventDefault();
+            const fd = new FormData(e.target);
+            try {
+              const res = await api('book_progress_update', {
+                method: 'POST',
+                body: {
+                  bookId: cur.bookId,
+                  currentChapter: fd.get('currentChapter'),
+                  currentPage: Number(fd.get('currentPage') || 0),
+                  status: fd.get('status'),
+                },
+              });
+              close();
+              toast(res.message);
+              renderLibraryView();
+            } catch (err) { toast(err.message, true); }
+          };
+        });
+      };
+    }
+
     $app.querySelectorAll('.start-book-btn').forEach((btn) => {
       btn.onclick = async () => {
         try {
@@ -1994,10 +2595,13 @@
         ${b.bookDescription ? `<p style="color:var(--text-muted);font-size:0.92rem">${esc(b.bookDescription)}</p>` : ''}
         <hr style="border:none;border-top:1px solid var(--border);margin:14px 0">
         <form id="book-cmt-form" class="form-stack" style="margin-bottom:14px">
-          <div class="field"><textarea name="commentText" rows="2" placeholder="Share your thoughts on this book..." required></textarea></div>
-          <div style="display:flex;justify-content:space-between;align-items:center">
-            <label style="font-size:0.85rem;color:var(--text-muted)"><input type="checkbox" name="spoiler" value="1"> Mark as spoiler</label>
-            <button type="submit" class="btn-gradient" style="padding:7px 16px;font-size:0.85rem">Post Comment</button>
+          <div class="field"><textarea name="commentText" rows="2" placeholder="Share a review or thoughts on this book..." required></textarea></div>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+            <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
+              <label style="font-size:0.83rem;color:var(--text-muted);display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="spoiler" value="1"> Mark as spoiler (||hidden|| on Discord)</label>
+              <label style="font-size:0.83rem;color:var(--text-muted);display:inline-flex;align-items:center;gap:5px"><input type="checkbox" name="asReviewCard" value="1" checked> Share as Star Review Card</label>
+            </div>
+            <button type="submit" class="btn-gradient" style="padding:7px 16px;font-size:0.85rem">Post Review / Comment</button>
           </div>
         </form>
         <div class="form-stack">
@@ -2012,9 +2616,11 @@
           `).join('')}
         </div>
       `, () => {
+        let selectedStars = Number(b.myRating || 0);
         document.querySelectorAll('#book-star-picker .star-btn').forEach((btn) => {
           btn.onclick = async () => {
-            await api('book_rate', { method: 'POST', body: { bookId, rating: Number(btn.dataset.rating) } });
+            selectedStars = Number(btn.dataset.rating);
+            await api('book_rate', { method: 'POST', body: { bookId, rating: selectedStars, shareToDiscord: true } });
             toast('Rating saved!');
             openBookDetailModal(bookId);
           };
@@ -2022,11 +2628,26 @@
         document.getElementById('book-cmt-form').onsubmit = async (e) => {
           e.preventDefault();
           const fd = new FormData(e.target);
-          await api('book_comment', {
-            method: 'POST',
-            body: { bookId, commentText: fd.get('commentText'), spoiler: fd.get('spoiler') ? 1 : 0 },
-          });
-          toast('Comment added!');
+          const asReview = !!fd.get('asReviewCard') && selectedStars >= 1;
+          if (asReview) {
+            await api('book_rate', {
+              method: 'POST',
+              body: {
+                bookId,
+                rating: selectedStars,
+                reviewText: fd.get('commentText'),
+                isSpoiler: !!fd.get('spoiler'),
+                shareToDiscord: true,
+              },
+            });
+            toast('Review & rating shared!');
+          } else {
+            await api('book_comment', {
+              method: 'POST',
+              body: { bookId, commentText: fd.get('commentText'), spoiler: fd.get('spoiler') ? 1 : 0 },
+            });
+            toast('Comment added!');
+          }
           openBookDetailModal(bookId);
         };
       });
@@ -2039,8 +2660,12 @@
       return renderDiscussionDetail(Number(threadId));
     }
 
+    clearActiveTimers();
     $app.innerHTML = `<div class="empty-state">Loading discussion board...</div>`;
-    const data = await api(`discussions_list&sort=${encodeURIComponent(sortMode)}`);
+    const [data, side] = await Promise.all([
+      api(`discussions_list&sort=${encodeURIComponent(sortMode)}`),
+      api('club_sidebar').catch(() => null),
+    ]);
 
     const FLAIR_OPTIONS = ['', 'Book Talk', 'Spoiler Warning', 'Theory', 'Question', 'Recommendation', 'Off-Topic'];
 
@@ -2055,47 +2680,54 @@
 
       ${renderTimeoutBannerHtml(data.activeTimeout)}
 
-      <div class="cal-filter-bar" style="margin-bottom:16px">
-        ${[
-        ['hot', 'Hot'],
-        ['new', 'New'],
-        ['top', 'Top'],
-      ].map(([k, lbl]) => `<button class="cal-filter-chip disc-sort-chip ${sortMode === k ? 'active' : ''}" data-sort="${k}">${lbl}</button>`).join('')}
-      </div>
+      <div class="stream-grid">
+        <div class="stream-col">
+          <div class="cal-filter-bar" style="margin-bottom:0">
+            ${[
+            ['hot', 'Hot'],
+            ['new', 'New'],
+            ['top', 'Top'],
+          ].map(([k, lbl]) => `<button class="cal-filter-chip disc-sort-chip ${sortMode === k ? 'active' : ''}" data-sort="${k}">${lbl}</button>`).join('')}
+          </div>
 
-      ${data.threads.length === 0 ? `
-        <div class="card empty-state">No discussion posts yet. Start the first thread for your club!</div>
-      ` : `
-        <div class="thread-list">
-          ${data.threads.map((t) => `
-            <div class="reddit-card">
-              <div class="vote-col">
-                <button type="button" class="vote-btn disc-vote-btn ${t.myVote === 1 ? 'upvoted' : ''}" data-type="thread" data-id="${t.threadId}" data-vote="1" title="Upvote">
-                  <span class="material-icons-round">arrow_upward</span>
-                </button>
-                <span class="vote-score ${t.myVote === 1 ? 'upvoted' : (t.myVote === -1 ? 'downvoted' : '')}" id="thread-score-${t.threadId}">${t.score}</span>
-                <button type="button" class="vote-btn disc-vote-btn ${t.myVote === -1 ? 'downvoted' : ''}" data-type="thread" data-id="${t.threadId}" data-vote="-1" title="Downvote">
-                  <span class="material-icons-round">arrow_downward</span>
-                </button>
-              </div>
-              <div class="reddit-card__body open-thread-btn" data-id="${t.threadId}">
-                <div class="reddit-card__meta">
-                  ${t.isPinned ? `<span class="badge badge--active"><span class="material-icons-round" style="font-size:12px">push_pin</span>Pinned</span>` : ''}
-                  ${t.flair ? `<span class="flair-pill">${esc(t.flair)}</span>` : ''}
-                  <img class="avatar avatar--sm" style="width:20px;height:20px" src="${esc(t.authorAvatar)}" alt="">
-                  <span>Posted by <strong>${esc(t.authorName)}</strong> &bull; ${formatDate(t.createdAt)}</span>
+          ${data.threads.length === 0 ? `
+            <div class="card empty-state">No discussion posts yet. Start the first thread for your club!</div>
+          ` : `
+            <div class="thread-list">
+              ${data.threads.map((t) => `
+                <div class="reddit-card">
+                  <div class="vote-col">
+                    <button type="button" class="vote-btn disc-vote-btn ${t.myVote === 1 ? 'upvoted' : ''}" data-type="thread" data-id="${t.threadId}" data-vote="1" title="Upvote">
+                      <span class="material-icons-round">arrow_upward</span>
+                    </button>
+                    <span class="vote-score ${t.myVote === 1 ? 'upvoted' : (t.myVote === -1 ? 'downvoted' : '')}" id="thread-score-${t.threadId}">${t.score}</span>
+                    <button type="button" class="vote-btn disc-vote-btn ${t.myVote === -1 ? 'downvoted' : ''}" data-type="thread" data-id="${t.threadId}" data-vote="-1" title="Downvote">
+                      <span class="material-icons-round">arrow_downward</span>
+                    </button>
+                  </div>
+                  <div class="reddit-card__body open-thread-btn" data-id="${t.threadId}">
+                    <div class="reddit-card__meta">
+                      ${t.isPinned ? `<span class="badge badge--active"><span class="material-icons-round" style="font-size:12px">push_pin</span>Pinned</span>` : ''}
+                      ${t.flair ? `<span class="flair-pill">${esc(t.flair)}</span>` : ''}
+                      <img class="avatar avatar--sm" style="width:20px;height:20px" src="${esc(t.authorAvatar)}" alt="">
+                      <span>Posted by <strong>${esc(t.authorName)}</strong> &bull; ${formatDate(t.createdAt)}</span>
+                    </div>
+                    <h3 class="reddit-card__title">${esc(t.title)}</h3>
+                    ${t.bodyPreview ? `<p class="reddit-card__preview">${esc(t.bodyPreview)}</p>` : ''}
+                    <div class="reddit-card__footer">
+                      <span style="display:inline-flex;align-items:center;gap:5px"><span class="material-icons-round" style="font-size:16px">chat_bubble_outline</span>${t.replyCount} ${t.replyCount === 1 ? 'Comment' : 'Comments'}</span>
+                    </div>
+                  </div>
                 </div>
-                <h3 class="reddit-card__title">${esc(t.title)}</h3>
-                ${t.bodyPreview ? `<p class="reddit-card__preview">${esc(t.bodyPreview)}</p>` : ''}
-                <div class="reddit-card__footer">
-                  <span style="display:inline-flex;align-items:center;gap:5px"><span class="material-icons-round" style="font-size:16px">chat_bubble_outline</span>${t.replyCount} ${t.replyCount === 1 ? 'Comment' : 'Comments'}</span>
-                </div>
-              </div>
+              `).join('')}
             </div>
-          `).join('')}
+          `}
         </div>
-      `}
+        ${side ? renderClubRightSidebarHtml({ club: side.club, cur: side.currentlyReading, next: side.readingNext, nextEvent: side.nextEvent, idPrefix: 'discussions' }) : ''}
+      </div>
     `;
+
+    if (side) hydrateClubRightSidebar('discussions', side.club);
 
     $app.querySelectorAll('.disc-sort-chip').forEach((chip) => {
       chip.onclick = () => renderDiscussionsView(null, chip.dataset.sort);
@@ -2161,8 +2793,12 @@
   }
 
   async function renderDiscussionDetail(threadId, commentSort = 'best') {
+    clearActiveTimers();
     $app.innerHTML = `<div class="empty-state">Loading discussion...</div>`;
-    const data = await api(`discussion_detail&threadId=${threadId}`);
+    const [data, side] = await Promise.all([
+      api(`discussion_detail&threadId=${threadId}`),
+      api('club_sidebar').catch(() => null),
+    ]);
     const t = data.thread;
     const allReplies = data.replies || [];
 
@@ -2271,57 +2907,64 @@
           </div>
         </div>
 
-        <div class="reddit-card card--gradient-border" style="margin-bottom:20px">
-          <div class="vote-col">
-            <button type="button" class="vote-btn detail-thread-vote-btn ${t.myVote === 1 ? 'upvoted' : ''}" data-vote="1" title="Upvote">
-              <span class="material-icons-round">arrow_upward</span>
-            </button>
-            <span class="vote-score ${t.myVote === 1 ? 'upvoted' : (t.myVote === -1 ? 'downvoted' : '')}" id="detail-thread-score">${t.score}</span>
-            <button type="button" class="vote-btn detail-thread-vote-btn ${t.myVote === -1 ? 'downvoted' : ''}" data-vote="-1" title="Downvote">
-              <span class="material-icons-round">arrow_downward</span>
-            </button>
-          </div>
-          <div class="reddit-card__body" style="cursor:default">
-            <div class="reddit-card__meta">
-              ${t.isPinned ? `<span class="badge badge--active"><span class="material-icons-round" style="font-size:12px">push_pin</span>Pinned</span>` : ''}
-              ${t.flair ? `<span class="flair-pill">${esc(t.flair)}</span>` : ''}
-              <img class="avatar avatar--sm" style="width:22px;height:22px;cursor:pointer" src="${esc(t.authorAvatar)}" alt="" onclick="window.location.hash='#/profile/${esc(t.uidUsers)}'">
-              <span>Posted by <strong style="cursor:pointer" onclick="window.location.hash='#/profile/${esc(t.uidUsers)}'">${esc(t.authorName)}</strong> &bull; ${formatDate(t.createdAt)}</span>
+        <div class="stream-grid">
+          <div class="stream-col">
+            <div class="reddit-card card--gradient-border">
+              <div class="vote-col">
+                <button type="button" class="vote-btn detail-thread-vote-btn ${t.myVote === 1 ? 'upvoted' : ''}" data-vote="1" title="Upvote">
+                  <span class="material-icons-round">arrow_upward</span>
+                </button>
+                <span class="vote-score ${t.myVote === 1 ? 'upvoted' : (t.myVote === -1 ? 'downvoted' : '')}" id="detail-thread-score">${t.score}</span>
+                <button type="button" class="vote-btn detail-thread-vote-btn ${t.myVote === -1 ? 'downvoted' : ''}" data-vote="-1" title="Downvote">
+                  <span class="material-icons-round">arrow_downward</span>
+                </button>
+              </div>
+              <div class="reddit-card__body" style="cursor:default">
+                <div class="reddit-card__meta">
+                  ${t.isPinned ? `<span class="badge badge--active"><span class="material-icons-round" style="font-size:12px">push_pin</span>Pinned</span>` : ''}
+                  ${t.flair ? `<span class="flair-pill">${esc(t.flair)}</span>` : ''}
+                  <img class="avatar avatar--sm" style="width:22px;height:22px;cursor:pointer" src="${esc(t.authorAvatar)}" alt="" onclick="window.location.hash='#/profile/${esc(t.uidUsers)}'">
+                  <span>Posted by <strong style="cursor:pointer" onclick="window.location.hash='#/profile/${esc(t.uidUsers)}'">${esc(t.authorName)}</strong> &bull; ${formatDate(t.createdAt)}</span>
+                </div>
+                <h2 style="margin:0 0 10px;font-size:1.4rem">${esc(t.title)}</h2>
+                <p class="post-card__body" style="margin-bottom:0">${esc(t.body)}</p>
+              </div>
             </div>
-            <h2 style="margin:0 0 10px;font-size:1.4rem">${esc(t.title)}</h2>
-            <p class="post-card__body" style="margin-bottom:0">${esc(t.body)}</p>
-          </div>
-        </div>
 
-        <div class="card" style="margin-bottom:20px">
-          <form id="reply-form" class="form-stack">
-            <div class="field">
-              <label>Comment as ${esc(state.user.displayName)}</label>
-              <textarea name="body" rows="3" placeholder="What are your thoughts?" required></textarea>
+            <div class="card">
+              <form id="reply-form" class="form-stack">
+                <div class="field">
+                  <label>Comment as ${esc(state.user.displayName)}</label>
+                  <textarea name="body" rows="3" placeholder="What are your thoughts?" required></textarea>
+                </div>
+                <button type="submit" class="btn-gradient" style="align-self:flex-start">Comment</button>
+              </form>
             </div>
-            <button type="submit" class="btn-gradient" style="align-self:flex-start">Comment</button>
-          </form>
-        </div>
 
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px">
-          <h3 style="margin:0">${allReplies.length} ${allReplies.length === 1 ? 'Comment' : 'Comments'}</h3>
-          <div class="cal-filter-bar" style="margin:0">
-            ${[
-          ['best', 'Best'],
-          ['new', 'New'],
-          ['old', 'Old'],
-        ].map(([k, lbl]) => `<button class="cal-filter-chip cmt-sort-chip ${commentSort === k ? 'active' : ''}" data-sort="${k}">${lbl}</button>`).join('')}
-          </div>
-        </div>
-
-        <div class="card">
-          ${roots.length === 0 ? `<div class="empty-state" style="padding:24px">No comments yet. Start the discussion above!</div>` : `
-            <div class="comment-tree">
-              ${roots.map(renderCommentNode).join('')}
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap">
+              <h3 style="margin:0">${allReplies.length} ${allReplies.length === 1 ? 'Comment' : 'Comments'}</h3>
+              <div class="cal-filter-bar" style="margin:0">
+                ${[
+              ['best', 'Best'],
+              ['new', 'New'],
+              ['old', 'Old'],
+            ].map(([k, lbl]) => `<button class="cal-filter-chip cmt-sort-chip ${commentSort === k ? 'active' : ''}" data-sort="${k}">${lbl}</button>`).join('')}
+              </div>
             </div>
-          `}
+
+            <div class="card">
+              ${roots.length === 0 ? `<div class="empty-state" style="padding:24px">No comments yet. Start the discussion above!</div>` : `
+                <div class="comment-tree">
+                  ${roots.map(renderCommentNode).join('')}
+                </div>
+              `}
+            </div>
+          </div>
+          ${side ? renderClubRightSidebarHtml({ club: side.club, cur: side.currentlyReading, next: side.readingNext, nextEvent: side.nextEvent, idPrefix: 'discdetail' }) : ''}
         </div>
       `;
+
+      if (side) hydrateClubRightSidebar('discdetail', side.club);
 
       // Thread vote buttons
       $app.querySelectorAll('.detail-thread-vote-btn').forEach((btn) => {
@@ -2551,10 +3194,30 @@
             <input type="url" name="meetingUrl" id="evt-url-input" placeholder="https://zoom.us/j/...">
           </div>
 
+          <div class="field hidden" id="evt-discord-voice-field">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+              <label style="margin:0">Discord Voice / Stage Channel (optional — creates a native Discord Voice Event)</label>
+              ${data.club.discordServerId && data.club.discordBotConfigured ? `<button type="button" class="btn-secondary" id="evt-load-vc-btn" style="padding:3px 9px;font-size:0.74rem">Load Voice Channels</button>` : ''}
+            </div>
+            <div class="field-row" style="grid-template-columns:1.6fr 0.8fr">
+              <input type="text" name="discordChannelId" id="evt-discord-channel-id" placeholder="Voice Channel ID (or click Load)">
+              <select name="discordChannelType" id="evt-discord-channel-type">
+                <option value="voice">Voice Channel</option>
+                <option value="stage">Stage Channel</option>
+              </select>
+            </div>
+            <select id="evt-discord-vc-picker" class="hidden" style="margin-top:6px"></select>
+          </div>
+
           <div class="field hidden" id="evt-loc-field">
             <label>In-Person Location / Address</label>
             <input type="text" name="location" id="evt-loc-input" placeholder="e.g. Central Library Room 2B or 123 Main St Cafe">
           </div>
+
+          <label class="discord-toggle-item" id="evt-jitsi-row">
+            <input type="checkbox" name="enableJitsi" value="1">
+            <span><strong>Add In-Browser Voice &amp; Video Room (Jitsi)</strong> — lets members join a call right inside Spineless Bound without leaving the site</span>
+          </label>
 
           <div class="field-row">
             <div class="field">
@@ -2582,18 +3245,23 @@
         const urlLabel = document.getElementById('evt-url-label');
         const urlInput = document.getElementById('evt-url-input');
         const locField = document.getElementById('evt-loc-field');
+        const vcField = document.getElementById('evt-discord-voice-field');
+        const jitsiRow = document.getElementById('evt-jitsi-row');
 
         const syncFormatFields = () => {
           const isGoal = typeSel.value === 'reading_goal';
           modeField.classList.toggle('hidden', isGoal);
+          jitsiRow.classList.toggle('hidden', isGoal);
           if (isGoal) {
             urlField.classList.add('hidden');
             locField.classList.add('hidden');
+            vcField.classList.add('hidden');
             return;
           }
           const cfg = MEETING_MODES[modeSel.value] || MEETING_MODES.zoom;
           urlField.classList.toggle('hidden', !cfg.needsUrl);
           locField.classList.toggle('hidden', !cfg.needsLocation);
+          vcField.classList.toggle('hidden', modeSel.value !== 'discord' && modeSel.value !== 'hybrid');
           if (cfg.needsUrl) {
             urlLabel.textContent = `${cfg.label} Link`;
             urlInput.placeholder = cfg.placeholder || 'https://...';
@@ -2602,6 +3270,34 @@
             }
           }
         };
+
+        const loadVcBtn = document.getElementById('evt-load-vc-btn');
+        if (loadVcBtn) {
+          loadVcBtn.onclick = async () => {
+            loadVcBtn.disabled = true;
+            try {
+              const res = await api('club_discord_guild_channels');
+              const vcs = (res.channels || []).filter((ch) => ch.type === 'voice' || ch.type === 'stage');
+              const picker = document.getElementById('evt-discord-vc-picker');
+              if (vcs.length === 0) {
+                toast('No Voice or Stage channels found on your Discord server.', true);
+                return;
+              }
+              picker.innerHTML = `<option value="">-- Select a Discord Voice / Stage Channel --</option>`
+                + vcs.map((ch) => `<option value="${esc(ch.id)}" data-type="${esc(ch.type)}">${ch.type === 'stage' ? '🎙️' : '🔊'} ${esc(ch.name)}</option>`).join('');
+              picker.classList.remove('hidden');
+              picker.onchange = () => {
+                const opt = picker.options[picker.selectedIndex];
+                if (picker.value) {
+                  document.getElementById('evt-discord-channel-id').value = picker.value;
+                  document.getElementById('evt-discord-channel-type').value = opt.dataset.type || 'voice';
+                }
+              };
+            } catch (err) { toast(err.message, true); } finally {
+              loadVcBtn.disabled = false;
+            }
+          };
+        }
 
         typeSel.onchange = syncFormatFields;
         modeSel.onchange = syncFormatFields;
@@ -2618,6 +3314,9 @@
                 eventType: fd.get('eventType'),
                 meetingMode: fd.get('meetingMode'),
                 meetingUrl: fd.get('meetingUrl'),
+                discordChannelId: fd.get('discordChannelId') || '',
+                discordChannelType: fd.get('discordChannelType') || 'voice',
+                enableJitsi: !!fd.get('enableJitsi'),
                 location: fd.get('location'),
                 startsAt: fd.get('startsAt'),
                 endsAt: fd.get('endsAt'),
@@ -2753,7 +3452,8 @@
               ${ev.description ? `<p style="margin:6px 0 0;font-size:0.86rem;color:var(--text-muted);white-space:pre-wrap">${esc(ev.description)}</p>` : ''}
 
               <div class="event-actions-row">
-                ${ev.meetingUrl ? `<a href="${esc(ev.meetingUrl)}" target="_blank" rel="noopener" class="btn-gradient" style="padding:5px 13px;font-size:0.8rem"><span class="material-icons-round" style="font-size:15px">${modeCfg.icon}</span>Join ${esc(modeCfg.label)}</a>` : ''}
+                ${ev.discordChannelId ? `<button type="button" class="btn-discord join-discord-voice-evt-btn" data-channel-id="${esc(ev.discordChannelId)}" data-web-url="${esc(ev.discordVoiceUrl || ev.meetingUrl)}" style="padding:5px 13px;font-size:0.8rem"><span class="material-icons-round" style="font-size:15px">${ev.discordChannelType === 'stage' ? 'podcasts' : 'volume_up'}</span>Join Discord ${ev.discordChannelType === 'stage' ? 'Stage' : 'Voice'}</button>` : (ev.meetingUrl ? `<a href="${esc(ev.meetingUrl)}" target="_blank" rel="noopener" class="btn-gradient" style="padding:5px 13px;font-size:0.8rem"><span class="material-icons-round" style="font-size:15px">${modeCfg.icon}</span>Join ${esc(modeCfg.label)}</a>` : '')}
+                ${ev.jitsiRoom ? `<button type="button" class="btn-gradient open-jitsi-room-btn" data-room="${esc(ev.jitsiRoom)}" data-title="${esc(ev.title)}" style="padding:5px 13px;font-size:0.8rem"><span class="material-icons-round" style="font-size:15px">video_chat</span>Join In-Browser Room</button>` : ''}
                 ${ev.eventType !== 'reading_goal' ? `
                   <button type="button" class="rsvp-btn ${ev.myRsvp === 'going' ? 'active' : ''}" data-id="${ev.eventId}" data-status="going">Going (${ev.goingCount})</button>
                   <button type="button" class="rsvp-btn ${ev.myRsvp === 'maybe' ? 'active' : ''}" data-id="${ev.eventId}" data-status="maybe">Maybe (${ev.maybeCount})</button>
@@ -2849,6 +3549,24 @@
       const emptyBtn = document.getElementById('empty-schedule-btn');
       if (emptyBtn) emptyBtn.onclick = () => openScheduleModal(selectedDateKey || '');
 
+      $app.querySelectorAll('.join-discord-voice-evt-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          btn.disabled = true;
+          try {
+            const res = await api('club_discord_channel_invite', { method: 'POST', body: { channelId: btn.dataset.channelId } });
+            window.open(res.url || btn.dataset.webUrl, '_blank', 'noopener');
+          } catch (_) {
+            if (btn.dataset.webUrl) window.open(btn.dataset.webUrl, '_blank', 'noopener');
+          } finally {
+            btn.disabled = false;
+          }
+        };
+      });
+
+      $app.querySelectorAll('.open-jitsi-room-btn').forEach((btn) => {
+        btn.onclick = () => openJitsiMeetingModal(btn.dataset.room, btn.dataset.title);
+      });
+
       document.getElementById('cal-prev-btn').onclick = () => {
         viewMonth -= 1;
         if (viewMonth < 0) { viewMonth = 11; viewYear -= 1; }
@@ -2925,6 +3643,14 @@
     $app.innerHTML = `<div class="empty-state">Loading club profile...</div>`;
     const data = await api('club_profile');
     const c = data.club;
+    const dCfg = data.discordConfig || {
+      siteBaseUrl: '',
+      channels: { votingWebhook: '', discussionsWebhook: '', modLogWebhook: '' },
+      rolePings: { voteRoleId: '', meetingRoleId: '', bookRoleId: '', announcementRoleId: '' },
+      autoReminders: { enabled: false, beforeEventHours: 24, beforeVoteHours: 2, beforeGoalHours: 24 },
+      oauthServerGate: false,
+      bot: { syncEvents: false, autoThreads: false, syncModActions: false, syncRoles: false, forumChannelId: '', modRoleId: '', adminRoleId: '' },
+    };
     const pendingCount = (data.pendingRequests || []).length;
     const bannedMembers = data.bannedMembers || [];
     const bannedCount = bannedMembers.length;
@@ -3052,28 +3778,80 @@
                 <option value="1" ${Number(c.isPrivate) ? 'selected' : ''}>Private — Requires invite code or admin approval</option>
               </select>
             </div>
-            <div style="padding-top:12px;border-top:1px solid var(--border)">
-              <strong style="font-size:0.95rem;display:flex;align-items:center;gap:6px"><span class="material-icons-round" style="color:var(--discord);font-size:20px">headset_mic</span>Optional Discord Integration</strong>
-              <p style="font-size:0.8rem;color:var(--text-muted);margin:4px 0 12px">Connect your club's Discord server for live online member status and rich automated embed alerts. Leave blank if unused.</p>
-              <div class="field-row">
-                <div class="field">
-                  <label>Discord Invite Link</label>
-                  <input type="url" name="discordInviteUrl" value="${esc(c.discordInviteUrl)}" placeholder="https://discord.gg/...">
+            <div style="padding-top:12px;border-top:1px solid var(--border)" class="form-stack">
+              <div>
+                <strong style="font-size:0.98rem;display:flex;align-items:center;gap:6px"><span class="material-icons-round" style="color:var(--discord);font-size:20px">headset_mic</span>Discord &amp; SB Bookworm Integration</strong>
+                <p style="font-size:0.8rem;color:var(--text-muted);margin:4px 0 0">Connect your Discord server for live member status, multi-channel webhooks, role pings, countdown reminders, Discord-gated access, and the <strong>SB Bookworm</strong> bot.</p>
+              </div>
+
+              <div class="discord-config-subsection">
+                <div class="discord-config-subsection__title"><span class="material-icons-round" style="font-size:17px;color:var(--discord)">link</span>Server Connection &amp; Access</div>
+                <div class="field-row">
+                  <div class="field">
+                    <label>Discord Invite Link</label>
+                    <input type="url" name="discordInviteUrl" value="${esc(c.discordInviteUrl)}" placeholder="https://discord.gg/...">
+                  </div>
+                  <div class="field">
+                    <label>Discord Server ID (enable Server Widget in Discord)</label>
+                    <input type="text" name="discordServerId" value="${esc(c.discordServerId)}" placeholder="e.g. 671506431072632842">
+                  </div>
                 </div>
                 <div class="field">
-                  <label>Discord Server ID (enable Server Widget in Discord)</label>
-                  <input type="text" name="discordServerId" value="${esc(c.discordServerId)}" placeholder="e.g. 671506431072632842">
+                  <label>Public Site Base URL (optional — enables clickable deep links in Discord embeds)</label>
+                  <input type="url" id="dcfg-site-base-url" value="${esc(dCfg.siteBaseUrl)}" placeholder="https://spinelessbound.com">
+                </div>
+                <label class="discord-toggle-item">
+                  <input type="checkbox" id="dcfg-oauth-gate" ${dCfg.oauthServerGate ? 'checked' : ''}>
+                  <span><strong>Discord Server-Gated Private Club</strong> — Allow members of this Discord server (who linked Discord) to join automatically without an invite code</span>
+                </label>
+              </div>
+
+              <div class="discord-config-subsection">
+                <div class="discord-config-subsection__title"><span class="material-icons-round" style="font-size:17px;color:var(--accent-cyan)">webhook</span>Multi-Channel Webhooks (posted as SB Bookworm)</div>
+                <div class="field">
+                  <label>Primary / General Channel Webhook</label>
+                  <div class="discord-webhook-row">
+                    <input type="url" name="discordWebhookUrl" id="discord-webhook-input" value="${esc(c.discordWebhookUrl)}" placeholder="https://discord.com/api/webhooks/...">
+                    <button type="button" class="btn-secondary test-channel-webhook-btn" data-channel="general" data-input="discord-webhook-input" style="white-space:nowrap">Test</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Book Voting &amp; Nominations Channel Webhook (optional — falls back to Primary)</label>
+                  <div class="discord-webhook-row">
+                    <input type="url" id="dcfg-wh-voting" value="${esc(dCfg.channels?.votingWebhook || '')}" placeholder="https://discord.com/api/webhooks/...">
+                    <button type="button" class="btn-secondary test-channel-webhook-btn" data-channel="voting" data-input="dcfg-wh-voting" style="white-space:nowrap">Test</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Discussions &amp; Book Comments Channel Webhook (optional — falls back to Primary)</label>
+                  <div class="discord-webhook-row">
+                    <input type="url" id="dcfg-wh-discussions" value="${esc(dCfg.channels?.discussionsWebhook || '')}" placeholder="https://discord.com/api/webhooks/...">
+                    <button type="button" class="btn-secondary test-channel-webhook-btn" data-channel="discussions" data-input="dcfg-wh-discussions" style="white-space:nowrap">Test</button>
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Private #mod-logs Channel Webhook (optional — moderation actions only; never posts to public channels)</label>
+                  <div class="discord-webhook-row">
+                    <input type="url" id="dcfg-wh-modlog" value="${esc(dCfg.channels?.modLogWebhook || '')}" placeholder="https://discord.com/api/webhooks/...">
+                    <button type="button" class="btn-secondary test-channel-webhook-btn" data-channel="modlog" data-input="dcfg-wh-modlog" style="white-space:nowrap">Test</button>
+                  </div>
                 </div>
               </div>
-              <div class="field" style="margin-top:10px">
-                <label>Discord Webhook URL (Channel Settings → Integrations → Webhooks)</label>
-                <div class="discord-webhook-row">
-                  <input type="url" name="discordWebhookUrl" id="discord-webhook-input" value="${esc(c.discordWebhookUrl)}" placeholder="https://discord.com/api/webhooks/...">
-                  <button type="button" class="btn-secondary" id="test-discord-webhook-btn" style="white-space:nowrap">Test Webhook</button>
+
+              <div class="discord-config-subsection">
+                <div class="discord-config-subsection__title"><span class="material-icons-round" style="font-size:17px;color:var(--accent-green)">alternate_email</span>Custom Role Pings (paste Discord Role IDs)</div>
+                <div class="field-row">
+                  <div class="field"><label>Book Votes Role ID</label><input type="text" id="dcfg-role-vote" value="${esc(dCfg.rolePings?.voteRoleId || '')}" placeholder="e.g. 123456789012345678"></div>
+                  <div class="field"><label>Meetings &amp; Events Role ID</label><input type="text" id="dcfg-role-meeting" value="${esc(dCfg.rolePings?.meetingRoleId || '')}" placeholder="e.g. 123456789012345678"></div>
+                </div>
+                <div class="field-row">
+                  <div class="field"><label>New Book &amp; Goals Role ID</label><input type="text" id="dcfg-role-book" value="${esc(dCfg.rolePings?.bookRoleId || '')}" placeholder="e.g. 123456789012345678"></div>
+                  <div class="field"><label>Staff Announcements Role ID</label><input type="text" id="dcfg-role-announce" value="${esc(dCfg.rolePings?.announcementRoleId || '')}" placeholder="e.g. 123456789012345678"></div>
                 </div>
               </div>
-              <div style="margin-top:12px">
-                <label style="font-size:0.82rem;font-weight:600;color:var(--text-muted)">Automated Discord Alerts (sent as rich embeds)</label>
+
+              <div class="discord-config-subsection">
+                <div class="discord-config-subsection__title"><span class="material-icons-round" style="font-size:17px;color:var(--accent-cyan)">notifications_active</span>Automated Discord Alerts</div>
                 <div class="discord-toggles-grid" id="discord-event-toggles">
                   ${[
           ['onNewBook', 'New book starts reading'],
@@ -3082,8 +3860,12 @@
           ['onVoteStarted', 'Book vote started'],
           ['onVoteEnded', 'Vote winner selected'],
           ['onNewDiscussion', 'New discussion topic'],
+          ['onBookComment', 'Book comments (with ||spoiler|| tags)'],
+          ['onBookReview', 'Book star ratings & spoiler reviews'],
+          ['onSprint', 'Group reading sprints started/ended'],
           ['onNewEvent', 'New meeting or event scheduled'],
           ['onMemberJoined', 'New member joins club'],
+          ['onModActions', 'Private mod logs (bans, timeouts, roles)'],
           ['onNewStreamPost', 'Every stream post'],
         ].map(([k, lbl]) => `
                     <label class="discord-toggle-item">
@@ -3091,6 +3873,82 @@
                       <span>${lbl}</span>
                     </label>
                   `).join('')}
+                </div>
+              </div>
+
+              <div class="discord-config-subsection">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                  <div class="discord-config-subsection__title"><span class="material-icons-round" style="font-size:17px;color:#ffb648">alarm</span>Automated Countdown Reminders</div>
+                  <button type="button" class="btn-secondary" id="run-discord-reminders-btn" style="padding:5px 12px;font-size:0.78rem">Check &amp; Send Due Reminders Now</button>
+                </div>
+                <label class="discord-toggle-item">
+                  <input type="checkbox" id="dcfg-rem-enabled" ${dCfg.autoReminders?.enabled ? 'checked' : ''}>
+                  <span>Enable automated Discord reminders for upcoming meetings, closing votes, and reading goals</span>
+                </label>
+                <div class="field-row" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+                  <div class="field"><label>Before Meeting (hrs)</label><input type="number" id="dcfg-rem-evt" min="1" max="168" value="${esc(dCfg.autoReminders?.beforeEventHours ?? 24)}"></div>
+                  <div class="field"><label>Before Vote Ends (hrs)</label><input type="number" id="dcfg-rem-vote" min="1" max="72" value="${esc(dCfg.autoReminders?.beforeVoteHours ?? 2)}"></div>
+                  <div class="field"><label>Before Goal Due (hrs)</label><input type="number" id="dcfg-rem-goal" min="1" max="168" value="${esc(dCfg.autoReminders?.beforeGoalHours ?? 24)}"></div>
+                </div>
+                ${data.discordCronUrl ? `<div style="font-size:0.75rem;color:var(--text-muted)">Cron / Scheduler URL: <code>${esc(data.discordCronUrl)}?key=YOUR_CRON_SECRET</code></div>` : ''}
+              </div>
+
+              <div class="discord-config-subsection">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+                  <div class="discord-config-subsection__title"><span class="material-icons-round" style="font-size:17px;color:var(--accent-green)">smart_toy</span>SB Bookworm Bot (Slash Commands &amp; Sync)</div>
+                  <span class="badge ${data.discordBotConfigured ? 'badge--active' : 'badge--public'}">${data.discordBotConfigured ? 'Bot Token Active' : 'Needs includes/discord.config.php'}</span>
+                </div>
+                <div style="font-size:0.78rem;color:var(--text-muted)">
+                  Commands: <code>/currentbook</code>, <code>/vote</code>, <code>/suggest</code>, <code>/nextmeeting</code>, <code>/rsvp</code>, <code>/club</code>, <code>/sprint</code>, <code>/progress</code>, <code>/voice</code>.
+                  ${data.discordInteractionsUrl ? `<br>Interactions Endpoint URL: <code>${esc(data.discordInteractionsUrl)}</code>` : ''}
+                  ${data.discordLinkedRoleUrl ? `<br>Linked Roles Verification URL: <code>${esc(data.discordLinkedRoleUrl)}</code>` : ''}
+                  ${data.discordActivityUrl ? `<br>Discord Activity URL: <code>${esc(data.discordActivityUrl)}</code>` : ''}
+                </div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap">
+                  ${data.discordBotInviteUrl ? `<a href="${esc(data.discordBotInviteUrl)}" target="_blank" rel="noopener" class="btn-discord" style="padding:6px 14px;font-size:0.8rem"><span class="material-icons-round" style="font-size:16px">add_circle</span>Invite SB Bookworm to Server</a>` : ''}
+                  <button type="button" class="btn-secondary" id="register-discord-commands-btn" style="padding:6px 14px;font-size:0.8rem">Register Slash Commands</button>
+                  <button type="button" class="btn-secondary" id="register-discord-linked-roles-btn" style="padding:6px 14px;font-size:0.8rem">Register Linked Roles</button>
+                  <button type="button" class="btn-secondary" id="sync-discord-dashboard-btn" style="padding:6px 14px;font-size:0.8rem">Post / Update Pinned Dashboard</button>
+                </div>
+                <div class="discord-toggles-grid">
+                  <label class="discord-toggle-item"><input type="checkbox" id="dcfg-bot-events" ${dCfg.bot?.syncEvents ? 'checked' : ''}><span>Sync Calendar Meetings → Discord Scheduled Events</span></label>
+                  <label class="discord-toggle-item"><input type="checkbox" id="dcfg-bot-threads" ${dCfg.bot?.autoThreads ? 'checked' : ''}><span>Auto-create Discord Threads for New Books &amp; Discussions</span></label>
+                  <label class="discord-toggle-item"><input type="checkbox" id="dcfg-bot-roles" ${dCfg.bot?.syncRoles ? 'checked' : ''}><span>Sync Club Moderator/Admin Roles to Discord</span></label>
+                  <label class="discord-toggle-item"><input type="checkbox" id="dcfg-bot-mod" ${dCfg.bot?.syncModActions ? 'checked' : ''}><span>Mirror Club Time Outs &amp; Bans to Discord</span></label>
+                </div>
+                <div class="field-row" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+                  <div class="field"><label>Threads / Forum Channel ID</label><input type="text" id="dcfg-bot-forum" value="${esc(dCfg.bot?.forumChannelId || '')}" placeholder="Channel ID"></div>
+                  <div class="field"><label>Discord Mod Role ID</label><input type="text" id="dcfg-bot-modrole" value="${esc(dCfg.bot?.modRoleId || '')}" placeholder="Role ID"></div>
+                  <div class="field"><label>Discord Admin Role ID</label><input type="text" id="dcfg-bot-adminrole" value="${esc(dCfg.bot?.adminRoleId || '')}" placeholder="Role ID"></div>
+                </div>
+                <div class="field-row" style="grid-template-columns:repeat(3,minmax(0,1fr))">
+                  <div class="field"><label>Live Pinned Dashboard Channel ID</label><input type="text" id="dcfg-bot-dashboard" value="${esc(dCfg.bot?.dashboardChannelId || '')}" placeholder="Text Channel ID"></div>
+                  <div class="field"><label>Currently Reading Opt-In Role ID</label><input type="text" id="dcfg-bot-readingrole" value="${esc(dCfg.bot?.readingRoleId || '')}" placeholder="Role ID"></div>
+                  <div class="field"><label>Reading Sprints Channel ID</label><input type="text" id="dcfg-bot-sprintchannel" value="${esc(dCfg.bot?.sprintChannelId || '')}" placeholder="Optional Channel ID"></div>
+                </div>
+                <div class="quick-channels-editor">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+                    <label style="font-size:0.8rem;font-weight:700;color:var(--text-muted);margin:0">Quick-Jump Discord Channels (shown on Club &amp; Stream)</label>
+                    <div style="display:flex;gap:6px;flex-wrap:wrap">
+                      <button type="button" class="btn-secondary" id="load-discord-channels-btn" style="padding:4px 10px;font-size:0.74rem">Load From Discord</button>
+                      <button type="button" class="btn-secondary" id="add-quick-channel-btn" style="padding:4px 10px;font-size:0.74rem">+ Add Channel</button>
+                    </div>
+                  </div>
+                  <div id="quick-channels-rows" class="form-stack" style="gap:6px">
+                    ${(dCfg.quickChannels || []).map((qc) => `
+                      <div class="quick-channel-row">
+                        <input type="text" class="qc-id" value="${esc(qc.id)}" placeholder="Channel ID">
+                        <input type="text" class="qc-name" value="${esc(qc.name)}" placeholder="e.g. book-chat">
+                        <select class="qc-type">
+                          <option value="text" ${qc.type === 'text' ? 'selected' : ''}># Text</option>
+                          <option value="voice" ${qc.type === 'voice' ? 'selected' : ''}>🔊 Voice</option>
+                          <option value="stage" ${qc.type === 'stage' ? 'selected' : ''}>🎙️ Stage</option>
+                          <option value="forum" ${qc.type === 'forum' ? 'selected' : ''}>💬 Forum</option>
+                        </select>
+                        <button type="button" class="btn-icon remove-qc-btn" title="Remove"><span class="material-icons-round" style="font-size:17px">close</span></button>
+                      </div>
+                    `).join('')}
+                  </div>
                 </div>
               </div>
             </div>
@@ -3216,6 +4074,7 @@
               <label>Mention (optional)</label>
               <select name="mention">
                 <option value="">No mention</option>
+                <option value="announcement_role">Configured Announcements Role</option>
                 <option value="@here">@here (online members)</option>
                 <option value="@everyone">@everyone</option>
               </select>
@@ -3286,13 +4145,134 @@
         document.getElementById('club-invite-code').textContent = res.inviteCode;
         toast('New invite code generated!');
       };
-      document.getElementById('test-discord-webhook-btn').onclick = async () => {
-        const webhookUrl = document.getElementById('discord-webhook-input').value.trim();
-        try {
-          const res = await api('club_discord_test', { method: 'POST', body: { webhookUrl } });
-          toast(res.message);
-        } catch (err) { toast(err.message, true); }
+      $app.querySelectorAll('.test-channel-webhook-btn').forEach((btn) => {
+        btn.onclick = async () => {
+          const inp = document.getElementById(btn.dataset.input);
+          const webhookUrl = inp ? inp.value.trim() : '';
+          try {
+            const res = await api('club_discord_test', {
+              method: 'POST',
+              body: { webhookUrl, channelType: btn.dataset.channel },
+            });
+            toast(res.message);
+          } catch (err) { toast(err.message, true); }
+        };
+      });
+
+      const regCmdBtn = document.getElementById('register-discord-commands-btn');
+      if (regCmdBtn) {
+        regCmdBtn.onclick = async () => {
+          regCmdBtn.disabled = true;
+          try {
+            const res = await api('club_discord_register_commands', { method: 'POST' });
+            toast(res.message);
+          } catch (err) { toast(err.message, true); } finally {
+            regCmdBtn.disabled = false;
+          }
+        };
+      }
+
+      const regLrBtn = document.getElementById('register-discord-linked-roles-btn');
+      if (regLrBtn) {
+        regLrBtn.onclick = async () => {
+          regLrBtn.disabled = true;
+          try {
+            const res = await api('club_discord_register_linked_roles', { method: 'POST' });
+            toast(res.message);
+          } catch (err) { toast(err.message, true); } finally {
+            regLrBtn.disabled = false;
+          }
+        };
+      }
+
+      const syncDashBtn = document.getElementById('sync-discord-dashboard-btn');
+      if (syncDashBtn) {
+        syncDashBtn.onclick = async () => {
+          syncDashBtn.disabled = true;
+          try {
+            const res = await api('club_discord_sync_dashboard', { method: 'POST', body: {} });
+            toast(res.message);
+          } catch (err) { toast(err.message, true); } finally {
+            syncDashBtn.disabled = false;
+          }
+        };
+      }
+
+      const qcContainer = document.getElementById('quick-channels-rows');
+      const appendQuickChannelRow = (id = '', name = '', type = 'text') => {
+        if (!qcContainer || qcContainer.querySelectorAll('.quick-channel-row').length >= 8) return;
+        const row = document.createElement('div');
+        row.className = 'quick-channel-row';
+        row.innerHTML = `
+          <input type="text" class="qc-id" value="${esc(id)}" placeholder="Channel ID">
+          <input type="text" class="qc-name" value="${esc(name)}" placeholder="e.g. book-chat">
+          <select class="qc-type">
+            <option value="text" ${type === 'text' ? 'selected' : ''}># Text</option>
+            <option value="voice" ${type === 'voice' ? 'selected' : ''}>🔊 Voice</option>
+            <option value="stage" ${type === 'stage' ? 'selected' : ''}>🎙️ Stage</option>
+            <option value="forum" ${type === 'forum' ? 'selected' : ''}>💬 Forum</option>
+          </select>
+          <button type="button" class="btn-icon remove-qc-btn" title="Remove"><span class="material-icons-round" style="font-size:17px">close</span></button>
+        `;
+        row.querySelector('.remove-qc-btn').onclick = () => row.remove();
+        qcContainer.appendChild(row);
       };
+      if (qcContainer) {
+        qcContainer.querySelectorAll('.remove-qc-btn').forEach((b) => { b.onclick = () => b.closest('.quick-channel-row').remove(); });
+      }
+      const addQcBtn = document.getElementById('add-quick-channel-btn');
+      if (addQcBtn) addQcBtn.onclick = () => appendQuickChannelRow();
+
+      const loadChBtn = document.getElementById('load-discord-channels-btn');
+      if (loadChBtn) {
+        loadChBtn.onclick = async () => {
+          loadChBtn.disabled = true;
+          try {
+            const res = await api('club_discord_guild_channels');
+            const channels = res.channels || [];
+            if (channels.length === 0) {
+              toast('No channels returned from Discord.', true);
+              return;
+            }
+            openModal('Pick Quick-Jump Discord Channels (max 8)', `
+              <p style="margin-top:0;font-size:0.84rem;color:var(--text-muted)">Select channels to feature on your Club Profile &amp; Stream sidebar:</p>
+              <div class="discord-toggles-grid" id="pick-discord-ch-list" style="max-height:320px;overflow:auto">
+                ${channels.map((ch) => `
+                  <label class="discord-toggle-item">
+                    <input type="checkbox" value="${esc(ch.id)}" data-name="${esc(ch.name)}" data-type="${esc(ch.type)}">
+                    <span>${ch.type === 'voice' ? '🔊' : (ch.type === 'stage' ? '🎙️' : (ch.type === 'forum' ? '💬' : '#'))} ${esc(ch.name)}</span>
+                  </label>
+                `).join('')}
+              </div>
+              <button type="button" class="btn-gradient" id="apply-picked-ch-btn" style="margin-top:14px">Add Selected Channels</button>
+            `, (close) => {
+              document.getElementById('apply-picked-ch-btn').onclick = () => {
+                document.querySelectorAll('#pick-discord-ch-list input:checked').forEach((cb) => {
+                  appendQuickChannelRow(cb.value, cb.dataset.name, cb.dataset.type);
+                });
+                close();
+                toast('Added channels — click Save Club Settings to persist!');
+              };
+            });
+          } catch (err) { toast(err.message, true); } finally {
+            loadChBtn.disabled = false;
+          }
+        };
+      }
+
+      const runRemBtn = document.getElementById('run-discord-reminders-btn');
+      if (runRemBtn) {
+        runRemBtn.onclick = async () => {
+          runRemBtn.disabled = true;
+          try {
+            const res = await api('club_discord_run_reminders', { method: 'POST' });
+            toast(res.message);
+          } catch (err) { toast(err.message, true); } finally {
+            runRemBtn.disabled = false;
+          }
+        };
+      }
+
       document.getElementById('club-settings-form').onsubmit = async (e) => {
         e.preventDefault();
         const fd = new FormData(e.target);
@@ -3301,6 +4281,50 @@
           settingsObj[cb.dataset.setting] = cb.checked;
         });
         fd.set('discordSettingsJson', JSON.stringify(settingsObj));
+
+        const quickChannelsArr = [];
+        document.querySelectorAll('#quick-channels-rows .quick-channel-row').forEach((row) => {
+          const qid = row.querySelector('.qc-id').value.trim();
+          const qname = row.querySelector('.qc-name').value.trim();
+          const qtype = row.querySelector('.qc-type').value;
+          if (qid) quickChannelsArr.push({ id: qid, name: qname, type: qtype });
+        });
+
+        const configObj = {
+          siteBaseUrl: document.getElementById('dcfg-site-base-url').value.trim(),
+          oauthServerGate: document.getElementById('dcfg-oauth-gate').checked,
+          quickChannels: quickChannelsArr,
+          channels: {
+            votingWebhook: document.getElementById('dcfg-wh-voting').value.trim(),
+            discussionsWebhook: document.getElementById('dcfg-wh-discussions').value.trim(),
+            modLogWebhook: document.getElementById('dcfg-wh-modlog').value.trim(),
+          },
+          rolePings: {
+            voteRoleId: document.getElementById('dcfg-role-vote').value.trim(),
+            meetingRoleId: document.getElementById('dcfg-role-meeting').value.trim(),
+            bookRoleId: document.getElementById('dcfg-role-book').value.trim(),
+            announcementRoleId: document.getElementById('dcfg-role-announce').value.trim(),
+          },
+          autoReminders: {
+            enabled: document.getElementById('dcfg-rem-enabled').checked,
+            beforeEventHours: Number(document.getElementById('dcfg-rem-evt').value || 24),
+            beforeVoteHours: Number(document.getElementById('dcfg-rem-vote').value || 2),
+            beforeGoalHours: Number(document.getElementById('dcfg-rem-goal').value || 24),
+          },
+          bot: {
+            syncEvents: document.getElementById('dcfg-bot-events').checked,
+            autoThreads: document.getElementById('dcfg-bot-threads').checked,
+            syncRoles: document.getElementById('dcfg-bot-roles').checked,
+            syncModActions: document.getElementById('dcfg-bot-mod').checked,
+            forumChannelId: document.getElementById('dcfg-bot-forum').value.trim(),
+            modRoleId: document.getElementById('dcfg-bot-modrole').value.trim(),
+            adminRoleId: document.getElementById('dcfg-bot-adminrole').value.trim(),
+            dashboardChannelId: document.getElementById('dcfg-bot-dashboard').value.trim(),
+            readingRoleId: document.getElementById('dcfg-bot-readingrole').value.trim(),
+            sprintChannelId: document.getElementById('dcfg-bot-sprintchannel').value.trim(),
+          },
+        };
+        fd.set('discordConfigJson', JSON.stringify(configObj));
         try {
           const res = await api('club_update', {
             method: 'POST',
@@ -3603,9 +4627,11 @@
             ? `<span class="badge badge--banned">Banned from Club</span>`
             : (!c.isPrivate
               ? `<button class="btn-gradient join-public-btn" data-id="${c.clubId}" style="padding:7px 14px;font-size:0.84rem">Join Public Club</button>`
-              : (c.requestStatus === 'pending'
-                ? `<span class="badge badge--private">Request Pending</span>`
-                : `<button class="btn-secondary request-join-btn" data-id="${c.clubId}">Request to Join</button>`))}
+              : (c.canJoinViaDiscord
+                ? `<button class="btn-discord join-discord-gate-btn" data-id="${c.clubId}" style="padding:7px 14px;font-size:0.84rem"><span class="material-icons-round" style="font-size:17px">headset_mic</span>Join via Discord Server</button>`
+                : (c.requestStatus === 'pending'
+                  ? `<span class="badge badge--private">Request Pending</span>`
+                  : `<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn-secondary request-join-btn" data-id="${c.clubId}">Request to Join</button>${c.hasDiscordGate ? `<span style="font-size:0.75rem;color:var(--text-muted)">Discord members auto-join</span>` : ''}</div>`)))}
             </div>
           `).join('')}
         </div>
@@ -3698,6 +4724,17 @@
       };
     });
 
+    $app.querySelectorAll('.join-discord-gate-btn').forEach((btn) => {
+      btn.onclick = async () => {
+        try {
+          const res = await api('club_join_discord_gate', { method: 'POST', body: { clubId: Number(btn.dataset.id) } });
+          applyBootstrap(res);
+          toast('Verified via Discord & joined club!');
+          navigate('#/stream');
+        } catch (err) { toast(err.message, true); }
+      };
+    });
+
     $app.querySelectorAll('.request-join-btn').forEach((btn) => {
       btn.onclick = async () => {
         try {
@@ -3715,6 +4752,12 @@
     const data = await api(q);
     const p = data.profile;
     const links = p.links || { reading: {}, social: {}, websites: [] };
+    const tags = p.tags || { genres: [], formats: [], vibes: [], customTags: [], personalRead: '' };
+
+    const PRONOUN_PRESETS = ['she/her', 'he/him', 'they/them', 'she/they', 'he/they', 'any pronouns'];
+    const GENRE_OPTIONS = ['Fantasy', 'Sci-Fi', 'Mystery', 'Romance', 'Thriller', 'Horror', 'Historical', 'Non-Fiction', 'YA', 'Classics', 'Cozy', 'LitRPG', 'Graphic Novels'];
+    const FORMAT_OPTIONS = ['Paperback', 'Hardcover', 'eBook', 'Audiobook', 'Fan Fiction', 'Webtoons', 'Manga'];
+    const VIBE_OPTIONS = ['Cozy Reader', 'Night Owl', 'Mood Reader', 'Binge Reader', 'Annotator', 'Spoiler-Free', 'Slow Burn Fan', 'Book Collector', 'Buddy Reader'];
 
     const READING_PLATFORMS = [
       { key: 'goodreads', label: 'Goodreads', icon: 'menu_book', placeholder: 'https://www.goodreads.com/user/show/...' },
@@ -3738,6 +4781,7 @@
     const activeSocial = SOCIAL_PLATFORMS.filter((item) => links.social && links.social[item.key]);
     const activeWebsites = (links.websites || []).filter((w) => w && w.url);
     const hasAnyLinks = activeReading.length > 0 || activeSocial.length > 0 || activeWebsites.length > 0;
+    const hasAnyTags = (tags.genres || []).length > 0 || (tags.formats || []).length > 0 || (tags.vibes || []).length > 0 || (tags.customTags || []).length > 0 || !!tags.personalRead;
     const favBooks = p.favoriteBooks || [];
     const favAuthors = p.favoriteAuthors || [];
 
@@ -3753,13 +4797,54 @@
         <div style="display:flex;align-items:center;gap:18px;flex-wrap:wrap">
           <img class="avatar avatar--xl" src="${esc(p.profilepic)}" alt="">
           <div>
-            <h2 class="page-title">${esc(p.displayName)}</h2>
-            <div style="color:var(--text-muted);font-size:0.9rem">@${esc(p.uidUsers)}</div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+              <h2 class="page-title">${esc(p.displayName)}</h2>
+              ${p.pronouns ? `<span class="pronouns-pill">${esc(p.pronouns)}</span>` : ''}
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:3px">
+              <span style="color:var(--text-muted);font-size:0.9rem">@${esc(p.uidUsers)}</span>
+              ${p.discordUserId ? `<span class="discord-linked-pill" title="Verified Discord Account"><span class="material-icons-round" style="font-size:15px">verified</span>Discord: ${esc(p.discordUsername || p.discordUserId)}</span>` : ''}
+            </div>
             ${p.about ? `<p style="margin:10px 0 0;max-width:560px">${esc(p.about)}</p>` : ''}
           </div>
         </div>
-        ${data.isOwn ? `<button class="btn-gradient" id="edit-profile-btn">Edit Profile</button>` : ''}
+        ${data.isOwn ? `
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+            ${p.discordUserId
+              ? `<button type="button" class="btn-secondary" id="sync-discord-linked-role-btn" style="padding:8px 14px;font-size:0.84rem" title="Push your Spineless Bound reader stats to Discord Linked Roles"><span class="material-icons-round" style="font-size:17px;color:var(--accent-green)">verified_user</span>Sync Linked Role</button>
+                 <button type="button" class="btn-secondary" id="unlink-discord-btn" style="padding:8px 14px;font-size:0.84rem"><span class="material-icons-round" style="font-size:17px;color:var(--discord)">link_off</span>Unlink Discord</button>`
+              : (data.discordOAuthConfigured
+                ? `<a href="api/discord-oauth.php?mode=link" class="btn-discord" style="padding:8px 16px;font-size:0.85rem"><span class="material-icons-round" style="font-size:18px">headset_mic</span>Link Discord</a>`
+                : `<button type="button" class="btn-secondary" id="discord-oauth-info-btn" style="padding:8px 14px;font-size:0.84rem"><span class="material-icons-round" style="font-size:17px;color:var(--discord)">headset_mic</span>Connect Discord</button>`)}
+            <button class="btn-gradient" id="edit-profile-btn">Edit Profile</button>
+          </div>
+        ` : ''}
       </div>
+
+      <!-- Reader Tags Showcase -->
+      ${hasAnyTags ? `
+        <div class="card" style="margin-bottom:22px">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:12px">
+            <h3 style="margin:0;display:flex;align-items:center;gap:8px"><span class="material-icons-round" style="color:var(--accent-cyan)">sell</span>Reader Tags</h3>
+            ${data.isOwn ? `<button type="button" class="btn-secondary quick-edit-profile-btn" style="padding:5px 12px;font-size:0.78rem">Edit Tags</button>` : ''}
+          </div>
+          <div class="profile-tags-wrap">
+            ${tags.personalRead ? `<span class="profile-tag profile-tag--reading"><span class="material-icons-round" style="font-size:15px;color:var(--accent-green)">auto_stories</span>Side Read: ${esc(tags.personalRead)}</span>` : ''}
+            ${(tags.vibes || []).map((v) => `<span class="profile-tag profile-tag--vibe"><span class="material-icons-round" style="font-size:14px">auto_awesome</span>${esc(v)}</span>`).join('')}
+            ${(tags.formats || []).map((f) => `<span class="profile-tag profile-tag--format"><span class="material-icons-round" style="font-size:14px">menu_book</span>${esc(f)}</span>`).join('')}
+            ${(tags.genres || []).map((g) => `<span class="profile-tag profile-tag--genre">${esc(g)}</span>`).join('')}
+            ${(tags.customTags || []).map((t) => `<span class="profile-tag">#${esc(t)}</span>`).join('')}
+          </div>
+        </div>
+      ` : (data.isOwn ? `
+        <div class="card" style="margin-bottom:22px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap">
+          <div>
+            <strong>Add pronouns &amp; reader tags</strong>
+            <div style="font-size:0.84rem;color:var(--text-muted)">Share your pronouns, favorite genres, preferred formats (eBook, Audiobook, Fanfic, Webtoons), and reading vibe.</div>
+          </div>
+          <button type="button" class="btn-secondary quick-edit-profile-btn">Add Tags</button>
+        </div>
+      ` : '')}
 
       ${hasAnyLinks ? `
         <div class="card profile-links-card">
@@ -3893,7 +4978,7 @@
     });
 
     if (data.isOwn) {
-      const openEditProfileModal = () => {
+      const openEditProfileModal = (initialSection = 'basic') => {
         const existingWebsites = activeWebsites.length > 0 ? activeWebsites : [{ label: 'Website', url: '' }];
         const websiteRowHtml = (w = { label: '', url: '' }) => `
           <div class="website-input-row">
@@ -3902,56 +4987,139 @@
             <button type="button" class="btn-icon remove-web-row-btn" title="Remove"><span class="material-icons-round">close</span></button>
           </div>
         `;
+        const totalTagsCount = (tags.vibes?.length || 0) + (tags.formats?.length || 0) + (tags.genres?.length || 0) + (tags.customTags?.length || 0) + (tags.personalRead ? 1 : 0);
 
         openModal('Edit Profile', `
           <form id="edit-profile-form" class="form-stack">
-            <div class="field">
-              <label>Display Preference</label>
-              <select name="displayPreference">
-                <option value="name" ${p.displayPreference === 'name' ? 'selected' : ''}>Show Real Name</option>
-                <option value="username" ${p.displayPreference !== 'name' ? 'selected' : ''}>Show Username (@${esc(p.uidUsers)})</option>
-              </select>
-            </div>
-            <div class="field-row">
-              <div class="field"><label>First Name</label><input type="text" name="firstName" value="${esc(p.firstName)}"></div>
-              <div class="field"><label>Last Name</label><input type="text" name="lastName" value="${esc(p.lastName)}"></div>
-            </div>
-            <div class="field"><label>Profile Picture</label><input type="file" name="profilepic" accept="image/*"></div>
-            <div class="field"><label>Short Bio</label><textarea name="about" rows="3">${esc(p.about)}</textarea></div>
-
-            <div class="edit-section-divider">
-              <div class="edit-section-title"><span class="material-icons-round" style="font-size:18px;color:var(--accent-green)">auto_stories</span>Reading Site Profiles</div>
-              <div class="field-row">
-                ${READING_PLATFORMS.map((item) => `
-                  <div class="field">
-                    <label>${esc(item.label)}</label>
-                    <input type="text" name="link_${item.key}" value="${esc(links.reading?.[item.key] || '')}" placeholder="${esc(item.placeholder)}">
+            <details class="edit-accordion" ${initialSection === 'basic' ? 'open' : ''}>
+              <summary class="edit-accordion__summary">
+                <span class="edit-accordion__title"><span class="material-icons-round" style="font-size:18px;color:var(--accent-green)">person</span>Basic Info, Pronouns &amp; Bio</span>
+                <span class="edit-accordion__right">
+                  ${p.pronouns ? `<span class="edit-accordion__meta">${esc(p.pronouns)}</span>` : ''}
+                  <span class="material-icons-round edit-accordion__chevron">expand_more</span>
+                </span>
+              </summary>
+              <div class="edit-accordion__body">
+                <div class="field">
+                  <label>Display Preference</label>
+                  <select name="displayPreference">
+                    <option value="name" ${p.displayPreference === 'name' ? 'selected' : ''}>Show Real Name</option>
+                    <option value="username" ${p.displayPreference !== 'name' ? 'selected' : ''}>Show Username (@${esc(p.uidUsers)})</option>
+                  </select>
+                </div>
+                <div class="field-row">
+                  <div class="field"><label>First Name</label><input type="text" name="firstName" value="${esc(p.firstName)}"></div>
+                  <div class="field"><label>Last Name</label><input type="text" name="lastName" value="${esc(p.lastName)}"></div>
+                </div>
+                <div class="field">
+                  <label>Pronouns (optional)</label>
+                  <div class="duration-presets" style="margin-bottom:6px">
+                    ${PRONOUN_PRESETS.map((pr) => `<button type="button" class="preset-chip pronoun-preset-btn" data-val="${esc(pr)}">${esc(pr)}</button>`).join('')}
                   </div>
-                `).join('')}
+                  <input type="text" name="pronouns" id="edit-pronouns-input" value="${esc(p.pronouns || '')}" placeholder="e.g. she/her, he/him, they/them, or custom" maxlength="60">
+                </div>
+                <div class="field"><label>Profile Picture</label><input type="file" name="profilepic" accept="image/*"></div>
+                <div class="field"><label>Short Bio</label><textarea name="about" rows="3">${esc(p.about)}</textarea></div>
               </div>
-            </div>
+            </details>
 
-            <div class="edit-section-divider">
-              <div class="edit-section-title"><span class="material-icons-round" style="font-size:18px;color:var(--accent-cyan)">share</span>Social Profiles</div>
-              <div class="field-row">
-                ${SOCIAL_PLATFORMS.map((item) => `
-                  <div class="field">
-                    <label>${esc(item.label)}</label>
-                    <input type="text" name="link_${item.key}" value="${esc(links.social?.[item.key] || '')}" placeholder="${esc(item.placeholder)}">
+            <details class="edit-accordion" ${initialSection === 'tags' ? 'open' : ''}>
+              <summary class="edit-accordion__summary">
+                <span class="edit-accordion__title"><span class="material-icons-round" style="font-size:18px;color:var(--accent-cyan)">sell</span>Reader Tags</span>
+                <span class="edit-accordion__right">
+                  <span class="edit-accordion__meta">${totalTagsCount} selected</span>
+                  <span class="material-icons-round edit-accordion__chevron">expand_more</span>
+                </span>
+              </summary>
+              <div class="edit-accordion__body">
+                <div class="field">
+                  <label>Reading Vibe (pick up to 6)</label>
+                  <div class="tag-picker-grid" id="picker-vibes">
+                    ${VIBE_OPTIONS.map((v) => `<button type="button" class="tag-toggle-chip ${(tags.vibes || []).includes(v) ? 'selected' : ''}" data-group="vibes" data-val="${esc(v)}">${esc(v)}</button>`).join('')}
                   </div>
-                `).join('')}
+                </div>
+                <div class="field">
+                  <label>Preferred Formats (pick up to 8)</label>
+                  <div class="tag-picker-grid" id="picker-formats">
+                    ${FORMAT_OPTIONS.map((f) => `<button type="button" class="tag-toggle-chip ${(tags.formats || []).includes(f) ? 'selected' : ''}" data-group="formats" data-val="${esc(f)}">${esc(f)}</button>`).join('')}
+                  </div>
+                </div>
+                <div class="field">
+                  <label>Favorite Genres (pick up to 10)</label>
+                  <div class="tag-picker-grid" id="picker-genres">
+                    ${GENRE_OPTIONS.map((g) => `<button type="button" class="tag-toggle-chip ${(tags.genres || []).includes(g) ? 'selected' : ''}" data-group="genres" data-val="${esc(g)}">${esc(g)}</button>`).join('')}
+                  </div>
+                </div>
+                <div class="field-row">
+                  <div class="field">
+                    <label>Personal Side Read (optional)</label>
+                    <input type="text" id="edit-personal-read" value="${esc(tags.personalRead || '')}" placeholder="e.g. The Way of Kings" maxlength="100">
+                  </div>
+                  <div class="field">
+                    <label>Custom Tags (comma-separated, up to 5)</label>
+                    <input type="text" id="edit-custom-tags" value="${esc((tags.customTags || []).join(', '))}" placeholder="e.g. Tea Drinker, Dog Lover, Coffee Shop">
+                  </div>
+                </div>
               </div>
-            </div>
+            </details>
 
-            <div class="edit-section-divider">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
-                <div class="edit-section-title" style="margin:0"><span class="material-icons-round" style="font-size:18px;color:var(--text-muted)">language</span>Websites (up to 5)</div>
-                <button type="button" class="btn-secondary" id="add-website-row-btn" style="padding:4px 10px;font-size:0.78rem">+ Add Website</button>
+            <details class="edit-accordion" ${initialSection === 'links' ? 'open' : ''}>
+              <summary class="edit-accordion__summary">
+                <span class="edit-accordion__title"><span class="material-icons-round" style="font-size:18px;color:var(--accent-green)">auto_stories</span>Reading Site Profiles</span>
+                <span class="edit-accordion__right">
+                  <span class="edit-accordion__meta">${activeReading.length} linked</span>
+                  <span class="material-icons-round edit-accordion__chevron">expand_more</span>
+                </span>
+              </summary>
+              <div class="edit-accordion__body">
+                <div class="field-row">
+                  ${READING_PLATFORMS.map((item) => `
+                    <div class="field">
+                      <label>${esc(item.label)}</label>
+                      <input type="text" name="link_${item.key}" value="${esc(links.reading?.[item.key] || '')}" placeholder="${esc(item.placeholder)}">
+                    </div>
+                  `).join('')}
+                </div>
               </div>
-              <div id="websites-rows" class="form-stack" style="gap:8px">
-                ${existingWebsites.map((w) => websiteRowHtml(w)).join('')}
+            </details>
+
+            <details class="edit-accordion">
+              <summary class="edit-accordion__summary">
+                <span class="edit-accordion__title"><span class="material-icons-round" style="font-size:18px;color:var(--accent-cyan)">share</span>Social Profiles</span>
+                <span class="edit-accordion__right">
+                  <span class="edit-accordion__meta">${activeSocial.length} linked</span>
+                  <span class="material-icons-round edit-accordion__chevron">expand_more</span>
+                </span>
+              </summary>
+              <div class="edit-accordion__body">
+                <div class="field-row">
+                  ${SOCIAL_PLATFORMS.map((item) => `
+                    <div class="field">
+                      <label>${esc(item.label)}</label>
+                      <input type="text" name="link_${item.key}" value="${esc(links.social?.[item.key] || '')}" placeholder="${esc(item.placeholder)}">
+                    </div>
+                  `).join('')}
+                </div>
               </div>
-            </div>
+            </details>
+
+            <details class="edit-accordion">
+              <summary class="edit-accordion__summary">
+                <span class="edit-accordion__title"><span class="material-icons-round" style="font-size:18px;color:var(--text-muted)">language</span>Websites (up to 5)</span>
+                <span class="edit-accordion__right">
+                  <span class="edit-accordion__meta">${activeWebsites.length} added</span>
+                  <span class="material-icons-round edit-accordion__chevron">expand_more</span>
+                </span>
+              </summary>
+              <div class="edit-accordion__body">
+                <div style="display:flex;justify-content:flex-end">
+                  <button type="button" class="btn-secondary" id="add-website-row-btn" style="padding:4px 10px;font-size:0.78rem">+ Add Website</button>
+                </div>
+                <div id="websites-rows" class="form-stack" style="gap:8px">
+                  ${existingWebsites.map((w) => websiteRowHtml(w)).join('')}
+                </div>
+              </div>
+            </details>
 
             <button type="submit" class="btn-gradient">Save Changes</button>
           </form>
@@ -3963,6 +5131,16 @@
             });
           };
           bindRemoveButtons();
+
+          document.querySelectorAll('.pronoun-preset-btn').forEach((btn) => {
+            btn.onclick = () => {
+              document.getElementById('edit-pronouns-input').value = btn.dataset.val;
+            };
+          });
+
+          document.querySelectorAll('.tag-toggle-chip').forEach((chip) => {
+            chip.onclick = () => chip.classList.toggle('selected');
+          });
 
           document.getElementById('add-website-row-btn').onclick = () => {
             if (rowsContainer.querySelectorAll('.website-input-row').length >= 5) {
@@ -3985,6 +5163,18 @@
               }
             });
             fd.set('websitesJson', JSON.stringify(websitesPayload));
+
+            const collectSelected = (group) => Array.from(document.querySelectorAll(`.tag-toggle-chip.selected[data-group="${group}"]`)).map((el) => el.dataset.val);
+            const customRaw = document.getElementById('edit-custom-tags').value;
+            const customTags = customRaw.split(',').map((s) => s.trim().replace(/^#+/, '')).filter(Boolean).slice(0, 5);
+            fd.set('profileTagsJson', JSON.stringify({
+              vibes: collectSelected('vibes'),
+              formats: collectSelected('formats'),
+              genres: collectSelected('genres'),
+              customTags,
+              personalRead: document.getElementById('edit-personal-read').value.trim(),
+            }));
+
             try {
               const res = await api('profile_update', { method: 'POST', body: fd, isFormData: true });
               applyBootstrap(res);
@@ -3996,9 +5186,56 @@
         });
       };
 
-      document.getElementById('edit-profile-btn').onclick = openEditProfileModal;
+      document.getElementById('edit-profile-btn').onclick = () => openEditProfileModal('basic');
       const quickBtn = document.getElementById('quick-add-links-btn');
-      if (quickBtn) quickBtn.onclick = openEditProfileModal;
+      if (quickBtn) quickBtn.onclick = () => openEditProfileModal('links');
+      $app.querySelectorAll('.quick-edit-profile-btn').forEach((b) => { b.onclick = () => openEditProfileModal('tags'); });
+
+      const syncLrBtn = document.getElementById('sync-discord-linked-role-btn');
+      if (syncLrBtn) {
+        syncLrBtn.onclick = async () => {
+          syncLrBtn.disabled = true;
+          try {
+            const res = await api('profile_sync_discord_linked_role', { method: 'POST' });
+            toast(res.message);
+          } catch (err) {
+            if (err.data && err.data.needsReauth && err.data.authUrl) {
+              window.location.href = err.data.authUrl;
+              return;
+            }
+            toast(err.message, true);
+          } finally {
+            syncLrBtn.disabled = false;
+          }
+        };
+      }
+
+      const unlinkDiscordBtn = document.getElementById('unlink-discord-btn');
+      if (unlinkDiscordBtn) {
+        unlinkDiscordBtn.onclick = async () => {
+          if (!confirm('Unlink your Discord account from Spineless Bound?')) return;
+          try {
+            const res = await api('profile_unlink_discord', { method: 'POST' });
+            applyBootstrap(res);
+            toast('Discord account unlinked');
+            renderProfileView();
+          } catch (err) { toast(err.message, true); }
+        };
+      }
+
+      const discordInfoBtn = document.getElementById('discord-oauth-info-btn');
+      if (discordInfoBtn) {
+        discordInfoBtn.onclick = () => {
+          openModal('Connect Discord Account', `
+            <p style="margin-top:0;color:var(--text-muted);font-size:0.9rem">
+              Discord OAuth2 login &amp; account linking lets you verify your Discord profile, join Discord-gated private clubs automatically, and vote or RSVP via <strong>SB Bookworm</strong> in Discord.
+            </p>
+            <div class="dev-banner" style="margin-top:10px">
+              <strong>Site Admin Setup:</strong> Copy <code>includes/discord.config.example.php</code> to <code>includes/discord.config.php</code> and add your <strong>SB Bookworm</strong> Discord Application <code>client_id</code> and <code>client_secret</code> to enable one-click Discord OAuth2.
+            </div>
+          `);
+        };
+      }
 
       // Favorite Books handlers
       $app.querySelectorAll('.fav-book-remove').forEach((btn) => {
@@ -4180,7 +5417,7 @@
       </div>
       <div class="card">
         ${data.notifications.length === 0 ? `<div class="empty-state">All caught up!</div>` : data.notifications.map((n) => `
-          <div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);opacity:${n.unread ? '1' : '0.6'}">
+          <div style="display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--border);opacity:${n.unread ? '1' : '0.6'};${n.action && n.action.startsWith('#/') ? 'cursor:pointer' : ''}" ${n.action && n.action.startsWith('#/') ? `onclick="window.location.hash='${esc(n.action)}'"` : ''}>
             <img class="avatar avatar--sm" src="${esc(n.fromAvatar)}" alt="">
             <div style="flex:1">
               <strong>${esc(n.fromName)}</strong> ${esc(n.message)}
@@ -4202,6 +5439,21 @@
 
   async function renderRoute() {
     clearActiveTimers();
+    const rawHash = window.location.hash || '';
+    if (rawHash.includes('?')) {
+      const [cleanPath, qs] = rawHash.split('?');
+      const sp = new URLSearchParams(qs);
+      if (sp.get('discord_ok') === 'linked') {
+        toast('Discord account linked!');
+        history.replaceState(null, '', cleanPath);
+      } else if (sp.get('discord_ok') === 'linked_role') {
+        toast('Discord Linked Role verified & synced! You can now claim the role in Discord.');
+        history.replaceState(null, '', cleanPath);
+      } else if (sp.get('discord_error')) {
+        toast(sp.get('discord_error'), true);
+        history.replaceState(null, '', cleanPath);
+      }
+    }
     const { view, param } = getRoute();
 
     if (!state.authenticated) {
@@ -4221,6 +5473,7 @@
         case 'onboarding': return renderOnboardingView();
         case 'stream': return await renderStreamView();
         case 'feed': return await renderAllClubsFeedView();
+        case 'post': return await renderPostDetailView(param);
         case 'library': return await renderLibraryView();
         case 'discussions': return await renderDiscussionsView(param);
         case 'calendar': return await renderCalendarView();

@@ -8,7 +8,7 @@
   <link rel="shortcut icon" href="icons/sb-128.png?v=3">
   <link rel="apple-touch-icon" href="icons/sb-256.png?v=3">
   <link href="https://fonts.googleapis.com/icon?family=Material+Icons+Round" rel="stylesheet">
-  <link rel="stylesheet" href="css/spa.css?v=19">
+  <link rel="stylesheet" href="css/spa.css?v=27">
 </head>
 <body>
   <div id="mobile-topbar" class="mobile-topbar hidden"></div>
@@ -24,6 +24,7 @@
   <div id="modal-root"></div>
   <div id="toast-root" class="toast-stack"></div>
 
-  <script src="js/app.js?v=23"></script>
+  <script src="https://storage.ko-fi.com/cdn/scripts/overlay-widget.js"></script>
+  <script src="js/app.js?v=35"></script>
 </body>
 </html>

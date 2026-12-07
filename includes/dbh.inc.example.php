@@ -27,6 +27,7 @@ try {
             `uidUsers` VARCHAR(255) NOT NULL,
             `firstName` VARCHAR(255) NOT NULL DEFAULT '',
             `lastName` VARCHAR(255) NOT NULL DEFAULT '',
+            `pronouns` VARCHAR(60) NOT NULL DEFAULT '',
             `displayPreference` VARCHAR(20) NOT NULL DEFAULT 'username',
             `onboardingComplete` TINYINT(1) NOT NULL DEFAULT 0,
             `emailUsers` VARCHAR(255) NOT NULL,
@@ -38,8 +39,17 @@ try {
             `website` VARCHAR(512) NOT NULL DEFAULT '',
             `goodreads` VARCHAR(512) NOT NULL DEFAULT '',
             `profileLinks` TEXT,
+            `profileTags` TEXT,
             `favoriteBooks` TEXT,
             `favoriteAuthors` TEXT,
+            `discordUserId` VARCHAR(32) NOT NULL DEFAULT '',
+            `discordUsername` VARCHAR(80) NOT NULL DEFAULT '',
+            `discordAvatar` VARCHAR(128) NOT NULL DEFAULT '',
+            `discordAccessToken` VARCHAR(512) NOT NULL DEFAULT '',
+            `discordRefreshToken` VARCHAR(512) NOT NULL DEFAULT '',
+            `discordTokenExpiresAt` DATETIME NULL DEFAULT NULL,
+            `ageConfirmedAt` DATETIME NULL DEFAULT NULL,
+            `termsAcceptedAt` DATETIME NULL DEFAULT NULL,
             `hash` VARCHAR(255) NOT NULL DEFAULT '',
             `active` TINYINT(1) NOT NULL DEFAULT 0,
             `admin` TINYINT(1) NOT NULL DEFAULT 0,
@@ -65,6 +75,7 @@ try {
             `discordServerId` VARCHAR(64) NOT NULL DEFAULT '',
             `discordWebhookUrl` VARCHAR(512) NOT NULL DEFAULT '',
             `discordSettings` TEXT,
+            `discordConfig` TEXT,
             `clubBannerUrl` VARCHAR(512) NOT NULL DEFAULT '',
             `clubIcon` VARCHAR(512) NOT NULL DEFAULT '',
             `createdBy` INT NOT NULL DEFAULT 0,
@@ -256,7 +267,55 @@ try {
             `description` TEXT,
             `startsAt` DATETIME NOT NULL,
             `endsAt` DATETIME NULL DEFAULT NULL,
+            `discordEventId` VARCHAR(64) NOT NULL DEFAULT '',
+            `discordChannelId` VARCHAR(64) NOT NULL DEFAULT '',
+            `discordChannelType` VARCHAR(16) NOT NULL DEFAULT '',
+            `jitsiRoom` VARCHAR(120) NOT NULL DEFAULT '',
+            `reminderSent` TINYINT(1) NOT NULL DEFAULT 0,
             `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `readingSprints` (
+            `sprintId` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubId` INT NOT NULL,
+            `bookId` INT NULL DEFAULT NULL,
+            `createdBy` INT NOT NULL,
+            `title` VARCHAR(180) NOT NULL DEFAULT 'Group Reading Sprint',
+            `durationMinutes` INT NOT NULL DEFAULT 25,
+            `startsAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            `endsAt` DATETIME NOT NULL,
+            `status` VARCHAR(20) NOT NULL DEFAULT 'active',
+            `reminderSent` TINYINT(1) NOT NULL DEFAULT 0,
+            `discordMessageId` VARCHAR(64) NOT NULL DEFAULT '',
+            `discordChannelId` VARCHAR(64) NOT NULL DEFAULT ''
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `readingSprintParticipants` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `sprintId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `pagesRead` INT NOT NULL DEFAULT 0,
+            `joinedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY `unique_sprint_user` (`sprintId`, `userId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
+        CREATE TABLE IF NOT EXISTS `userBookProgress` (
+            `id` INT AUTO_INCREMENT PRIMARY KEY,
+            `clubId` INT NOT NULL,
+            `bookId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `currentChapter` VARCHAR(80) NOT NULL DEFAULT '',
+            `currentPage` INT NOT NULL DEFAULT 0,
+            `status` VARCHAR(24) NOT NULL DEFAULT 'reading',
+            `optedInRole` TINYINT(1) NOT NULL DEFAULT 0,
+            `updatedAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY `unique_book_user` (`bookId`, `userId`)
         ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
     ");
 
@@ -312,6 +371,16 @@ try {
     ");
 
     $conn->exec("
+        CREATE TABLE IF NOT EXISTS `postCommentLikes` (
+            `likeId` INT AUTO_INCREMENT PRIMARY KEY,
+            `commentId` INT NOT NULL,
+            `userId` INT NOT NULL,
+            `createdAt` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            UNIQUE KEY `unique_comment_user` (`commentId`, `userId`)
+        ) ENGINE=InnoDB DEFAULT CHARSET=$dbCharset;
+    ");
+
+    $conn->exec("
         CREATE TABLE IF NOT EXISTS `postFollowing` (
             `followId` INT AUTO_INCREMENT PRIMARY KEY,
             `postId` INT NOT NULL,
@@ -351,22 +420,41 @@ try {
     $migrations = [
         ['books', 'clubId', "ALTER TABLE `books` ADD COLUMN `clubId` INT NOT NULL DEFAULT 1 AFTER `bookId`"],
         ['books', 'goalDueDate', "ALTER TABLE `books` ADD COLUMN `goalDueDate` DATE NULL DEFAULT NULL AFTER `customGoal`"],
+        ['books', 'goalReminderSent', "ALTER TABLE `books` ADD COLUMN `goalReminderSent` TINYINT(1) NOT NULL DEFAULT 0 AFTER `goalDueDate`"],
         ['books', 'workType', "ALTER TABLE `books` ADD COLUMN `workType` VARCHAR(32) NOT NULL DEFAULT 'book' AFTER `whereToBuy`"],
+        ['bookPolls', 'reminderSent', "ALTER TABLE `bookPolls` ADD COLUMN `reminderSent` TINYINT(1) NOT NULL DEFAULT 0 AFTER `endsAt`"],
+        ['clubEvents', 'discordEventId', "ALTER TABLE `clubEvents` ADD COLUMN `discordEventId` VARCHAR(64) NOT NULL DEFAULT '' AFTER `endsAt`"],
+        ['clubEvents', 'discordChannelId', "ALTER TABLE `clubEvents` ADD COLUMN `discordChannelId` VARCHAR(64) NOT NULL DEFAULT '' AFTER `discordEventId`"],
+        ['clubEvents', 'discordChannelType', "ALTER TABLE `clubEvents` ADD COLUMN `discordChannelType` VARCHAR(16) NOT NULL DEFAULT '' AFTER `discordChannelId`"],
+        ['clubEvents', 'jitsiRoom', "ALTER TABLE `clubEvents` ADD COLUMN `jitsiRoom` VARCHAR(120) NOT NULL DEFAULT '' AFTER `discordChannelType`"],
+        ['clubEvents', 'reminderSent', "ALTER TABLE `clubEvents` ADD COLUMN `reminderSent` TINYINT(1) NOT NULL DEFAULT 0 AFTER `discordEventId`"],
         ['posts', 'clubId', "ALTER TABLE `posts` ADD COLUMN `clubId` INT NOT NULL DEFAULT 1 AFTER `postId`"],
         ['posts', 'postType', "ALTER TABLE `posts` ADD COLUMN `postType` VARCHAR(32) NOT NULL DEFAULT 'user' AFTER `uidUsers`"],
         ['posts', 'postMeta', "ALTER TABLE `posts` ADD COLUMN `postMeta` TEXT AFTER `postType`"],
+        ['users', 'pronouns', "ALTER TABLE `users` ADD COLUMN `pronouns` VARCHAR(60) NOT NULL DEFAULT '' AFTER `lastName`"],
         ['users', 'displayPreference', "ALTER TABLE `users` ADD COLUMN `displayPreference` VARCHAR(20) NOT NULL DEFAULT 'username' AFTER `lastName`"],
         ['users', 'onboardingComplete', "ALTER TABLE `users` ADD COLUMN `onboardingComplete` TINYINT(1) NOT NULL DEFAULT 0 AFTER `displayPreference`"],
         ['users', 'profileLinks', "ALTER TABLE `users` ADD COLUMN `profileLinks` TEXT AFTER `goodreads`"],
+        ['users', 'profileTags', "ALTER TABLE `users` ADD COLUMN `profileTags` TEXT AFTER `profileLinks`"],
         ['users', 'favoriteBooks', "ALTER TABLE `users` ADD COLUMN `favoriteBooks` TEXT AFTER `profileLinks`"],
         ['users', 'favoriteAuthors', "ALTER TABLE `users` ADD COLUMN `favoriteAuthors` TEXT AFTER `favoriteBooks`"],
+        ['users', 'discordUserId', "ALTER TABLE `users` ADD COLUMN `discordUserId` VARCHAR(32) NOT NULL DEFAULT '' AFTER `favoriteAuthors`"],
+        ['users', 'discordUsername', "ALTER TABLE `users` ADD COLUMN `discordUsername` VARCHAR(80) NOT NULL DEFAULT '' AFTER `discordUserId`"],
+        ['users', 'discordAvatar', "ALTER TABLE `users` ADD COLUMN `discordAvatar` VARCHAR(128) NOT NULL DEFAULT '' AFTER `discordUsername`"],
+        ['users', 'discordAccessToken', "ALTER TABLE `users` ADD COLUMN `discordAccessToken` VARCHAR(512) NOT NULL DEFAULT '' AFTER `discordAvatar`"],
+        ['users', 'discordRefreshToken', "ALTER TABLE `users` ADD COLUMN `discordRefreshToken` VARCHAR(512) NOT NULL DEFAULT '' AFTER `discordAccessToken`"],
+        ['users', 'discordTokenExpiresAt', "ALTER TABLE `users` ADD COLUMN `discordTokenExpiresAt` DATETIME NULL DEFAULT NULL AFTER `discordRefreshToken`"],
+        ['users', 'ageConfirmedAt', "ALTER TABLE `users` ADD COLUMN `ageConfirmedAt` DATETIME NULL DEFAULT NULL AFTER `discordAvatar`"],
+        ['users', 'termsAcceptedAt', "ALTER TABLE `users` ADD COLUMN `termsAcceptedAt` DATETIME NULL DEFAULT NULL AFTER `ageConfirmedAt`"],
         ['clubs', 'discordInviteUrl', "ALTER TABLE `clubs` ADD COLUMN `discordInviteUrl` VARCHAR(512) NOT NULL DEFAULT '' AFTER `inviteCode`"],
         ['clubs', 'discordServerId', "ALTER TABLE `clubs` ADD COLUMN `discordServerId` VARCHAR(64) NOT NULL DEFAULT '' AFTER `discordInviteUrl`"],
         ['clubs', 'discordWebhookUrl', "ALTER TABLE `clubs` ADD COLUMN `discordWebhookUrl` VARCHAR(512) NOT NULL DEFAULT '' AFTER `discordServerId`"],
         ['clubs', 'discordSettings', "ALTER TABLE `clubs` ADD COLUMN `discordSettings` TEXT AFTER `discordWebhookUrl`"],
+        ['clubs', 'discordConfig', "ALTER TABLE `clubs` ADD COLUMN `discordConfig` TEXT AFTER `discordSettings`"],
         ['clubs', 'clubBannerUrl', "ALTER TABLE `clubs` ADD COLUMN `clubBannerUrl` VARCHAR(512) NOT NULL DEFAULT '' AFTER `discordSettings`"],
         ['clubs', 'clubIcon', "ALTER TABLE `clubs` ADD COLUMN `clubIcon` VARCHAR(512) NOT NULL DEFAULT '' AFTER `clubBannerUrl`"],
         ['discussionThreads', 'flair', "ALTER TABLE `discussionThreads` ADD COLUMN `flair` VARCHAR(60) NOT NULL DEFAULT '' AFTER `title`"],
+        ['discussionThreads', 'discordThreadId', "ALTER TABLE `discussionThreads` ADD COLUMN `discordThreadId` VARCHAR(64) NOT NULL DEFAULT '' AFTER `isPinned`"],
         ['discussionReplies', 'parentReplyId', "ALTER TABLE `discussionReplies` ADD COLUMN `parentReplyId` INT NULL DEFAULT NULL AFTER `threadId`"],
         ['clubMembers', 'timedOutUntil', "ALTER TABLE `clubMembers` ADD COLUMN `timedOutUntil` DATETIME NULL DEFAULT NULL AFTER `role`"],
         ['clubMembers', 'timeoutReason', "ALTER TABLE `clubMembers` ADD COLUMN `timeoutReason` VARCHAR(255) NOT NULL DEFAULT '' AFTER `timedOutUntil`"],

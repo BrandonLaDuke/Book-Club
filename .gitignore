@@ -41,6 +41,7 @@ Thumbs.db
 #############
 node_modules/
 includes/dbh.inc.php
+includes/discord.config.php
 includes/bookworm.inc.php
 images/
 discord_widget.php
