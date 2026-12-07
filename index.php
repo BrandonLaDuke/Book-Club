@@ -25,6 +25,6 @@
   <div id="toast-root" class="toast-stack"></div>
 
   <script src="https://storage.ko-fi.com/cdn/scripts/overlay-widget.js"></script>
-  <script src="js/app.js?v=37"></script>
+  <script src="js/app.js?v=38"></script>
 </body>
 </html>

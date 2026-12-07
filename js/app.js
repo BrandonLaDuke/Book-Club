@@ -1392,11 +1392,11 @@
         </div>
       `;
     } else if (type === 'book_started') {
-      const cover = meta.coverUrl || p.postImg || 'img/book-placeholder.svg';
+      const cover = bookCoverUrl(meta.coverUrl || p.postImg);
       const bookId = Number(meta.bookId || 0);
       dynamicBodyHtml = `
         <div class="auto-book-feature">
-          <img class="auto-book-feature__cover ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}" src="${esc(cover)}" alt="${esc(meta.bookTitle || 'Book cover')}">
+          <img class="auto-book-feature__cover ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}" src="${esc(cover)}" onerror="this.onerror=null;this.src='img/book-placeholder.svg'" alt="${esc(meta.bookTitle || 'Book cover')}">
           <div class="auto-book-feature__body">
             <span class="badge badge--active" style="margin-bottom:6px">Now Reading</span>
             <h4 class="auto-book-feature__title ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}">${esc(meta.bookTitle || 'New Club Read')}</h4>
@@ -1407,12 +1407,12 @@
         </div>
       `;
     } else if (type === 'vote_ended') {
-      const cover = meta.coverUrl || p.postImg || 'img/book-placeholder.svg';
+      const cover = bookCoverUrl(meta.coverUrl || p.postImg);
       const bookId = Number(meta.bookId || 0);
       const votes = Number(meta.voteCount || 0);
       dynamicBodyHtml = `
         <div class="auto-book-feature auto-book-feature--winner">
-          <img class="auto-book-feature__cover ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}" src="${esc(cover)}" alt="${esc(meta.bookTitle || 'Winner')}">
+          <img class="auto-book-feature__cover ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}" src="${esc(cover)}" onerror="this.onerror=null;this.src='img/book-placeholder.svg'" alt="${esc(meta.bookTitle || 'Winner')}">
           <div class="auto-book-feature__body">
             <span class="badge badge--active" style="margin-bottom:6px">Added to Reading Queue</span>
             <h4 class="auto-book-feature__title ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}">${esc(meta.bookTitle || 'Winning Book')}</h4>
@@ -1423,11 +1423,11 @@
         </div>
       `;
     } else if (type === 'goal_updated') {
-      const cover = meta.coverUrl || p.postImg || 'img/book-placeholder.svg';
+      const cover = bookCoverUrl(meta.coverUrl || p.postImg);
       const bookId = Number(meta.bookId || 0);
       dynamicBodyHtml = `
         <div class="auto-book-feature">
-          <img class="auto-book-feature__cover ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}" src="${esc(cover)}" alt="${esc(meta.bookTitle || 'Book cover')}">
+          <img class="auto-book-feature__cover ${bookId ? 'open-book-btn' : ''}" data-id="${bookId}" src="${esc(cover)}" onerror="this.onerror=null;this.src='img/book-placeholder.svg'" alt="${esc(meta.bookTitle || 'Book cover')}">
           <div class="auto-book-feature__body">
             <span class="badge badge--public" style="margin-bottom:6px">New Reading Goal</span>
             <div style="font-size:1.04rem;font-weight:800;margin-bottom:4px">${esc(meta.goalLabel || p.postText)}</div>
@@ -1461,7 +1461,7 @@
               const isWinner = !isOpen && lp.winnerBookId === o.bookId;
               return `
                   <div class="auto-poll-option ${isVoted ? 'voted' : ''} ${isWinner ? 'winner' : ''}">
-                    <img src="${esc(o.coverArtURL || 'img/book-placeholder.svg')}" class="open-book-btn" data-id="${o.bookId}" alt="${esc(o.bookTitle)}">
+                    <img src="${esc(bookCoverUrl(o.coverArtURL))}" onerror="this.onerror=null;this.src='img/book-placeholder.svg'" class="open-book-btn" data-id="${o.bookId}" alt="${esc(o.bookTitle)}">
                     <div class="poll-option__main">
                       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap">
                         <div style="font-weight:700;font-size:0.92rem;cursor:pointer" class="open-book-btn" data-id="${o.bookId}">${esc(o.bookTitle)}</div>
@@ -2005,7 +2005,7 @@
         const isVoted = activePoll.myVoteBookId === o.bookId;
         return `
                   <div class="poll-option ${isVoted ? 'voted' : ''}">
-                    <img class="open-book-btn" data-id="${o.bookId}" src="${esc(o.coverArtURL)}" alt="">
+                    <img class="open-book-btn" data-id="${o.bookId}" src="${esc(bookCoverUrl(o.coverArtURL))}" onerror="this.onerror=null;this.src='img/book-placeholder.svg'" alt="">
                     <div class="poll-option__main">
                       <div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">
                         <strong class="open-book-btn" data-id="${o.bookId}" style="cursor:pointer">${esc(o.bookTitle)}</strong>
@@ -2146,7 +2146,7 @@
               ${suggestions.map((b) => `
                 <label class="poll-pick-item">
                   <input type="checkbox" name="bookIds" value="${b.bookId}" checked>
-                  <img src="${esc(b.coverArtURL || 'img/book-placeholder.svg')}" alt="">
+                  <img src="${esc(bookCoverUrl(b.coverArtURL))}" onerror="this.onerror=null;this.src='img/book-placeholder.svg'" alt="">
                   <div style="min-width:0">
                     <div style="font-weight:700;font-size:0.88rem">${esc(b.bookTitle)}</div>
                     <div style="font-size:0.78rem;color:var(--text-muted)">by ${esc(b.bookAuthor)}</div>

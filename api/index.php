@@ -929,7 +929,7 @@ function enrichStreamPosts(PDO $conn, array $posts, array $user): array {
                         'bookId' => (int) $o['bookId'],
                         'bookTitle' => $o['bookTitle'],
                         'bookAuthor' => $o['bookAuthor'],
-                        'coverArtURL' => $o['coverArtURL'] ?: 'img/book-placeholder.svg',
+                        'coverArtURL' => normalizeBookCover($o['coverArtURL'] ?? ''),
                         'voteCount' => (int) $o['voteCount'],
                     ];
                 }, $pollOptStmt->fetchAll(PDO::FETCH_ASSOC));
@@ -1009,7 +1009,7 @@ function closePollAndSelectWinner(PDO $conn, array $club, int $pollId): ?array {
         $conn->prepare("UPDATE bookPolls SET status = 'closed', winnerBookId = ? WHERE pollId = ?")
             ->execute([$winnerBookId, $pollId]);
 
-        $coverUrl = $winner['coverArtURL'] ?: 'img/book-placeholder.svg';
+        $coverUrl = normalizeBookCover($winner['coverArtURL'] ?? '');
         createAutomatedPost(
             $conn,
             $clubId,
@@ -3173,7 +3173,7 @@ try {
                         'bookId' => (int) $o['bookId'],
                         'bookTitle' => $o['bookTitle'],
                         'bookAuthor' => $o['bookAuthor'],
-                        'coverArtURL' => $o['coverArtURL'] ?: 'img/book-placeholder.svg',
+                        'coverArtURL' => normalizeBookCover($o['coverArtURL'] ?? ''),
                         'suggestedByName' => formatDisplayName([
                             'uidUsers' => $o['chosenBy'],
                             'firstName' => $o['firstName'] ?? '',
@@ -3213,6 +3213,7 @@ try {
             ");
             $lastStmt->execute([$clubId]);
             if ($lastRow = $lastStmt->fetch(PDO::FETCH_ASSOC)) {
+                $lastRow['coverArtURL'] = normalizeBookCover($lastRow['coverArtURL'] ?? '');
                 $lastClosedPoll = $lastRow;
             }
 
@@ -3633,7 +3634,7 @@ try {
                 fn($r) => "• **{$r['bookTitle']}** by {$r['bookAuthor']}",
                 $optRows
             );
-            $firstCover = !empty($optRows[0]['coverArtURL']) ? (string) $optRows[0]['coverArtURL'] : '';
+            $firstCover = !empty($optRows[0]) ? normalizeBookCover($optRows[0]['coverArtURL'] ?? '') : 'img/book-placeholder.svg';
 
             createAutomatedPost(
                 $conn,
@@ -3747,7 +3748,7 @@ try {
             $bStmt = $conn->prepare("SELECT bookTitle, bookAuthor, coverArtURL FROM books WHERE bookId = ?");
             $bStmt->execute([$bookId]);
             if ($bk = $bStmt->fetch(PDO::FETCH_ASSOC)) {
-                $coverUrl = $bk['coverArtURL'] ?: 'img/book-placeholder.svg';
+                $coverUrl = normalizeBookCover($bk['coverArtURL'] ?? '');
                 createAutomatedPost(
                     $conn,
                     $clubId,
